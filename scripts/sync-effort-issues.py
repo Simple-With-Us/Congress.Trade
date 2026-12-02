@@ -755,6 +755,13 @@ def main() -> int:
 
     client = GitHubClient(repo, token, dry_run=args.dry_run)
 
+    # The board lives in Linear now.  A repo with GitHub Issues turned off
+    # answers every issue create with 410, so there is nothing to mirror.
+    repo_status, repo_info, _ = http_request("GET", f"{API_BASE}/repos/{repo}", token)
+    if repo_status == 200 and isinstance(repo_info, dict) and repo_info.get("has_issues") is False:
+        print(f"GitHub Issues is disabled on {repo}; nothing to mirror. Exiting 0.")
+        return 0
+
     try:
         existing_labels = client.list_labels()
         for name, (color, description) in LABEL_DEFS.items():
