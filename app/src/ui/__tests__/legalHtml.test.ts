@@ -96,7 +96,8 @@ describe('LEGALCOMPLIANCE-02: Privacy Policy discloses Apple, Sentry, and LLM ex
 
   it('lists Sentry and the OpenRouter/Mistral/LlamaParse extraction pipeline', () => {
     expect(PRIVACY_HTML).toContain('Sentry (Functional Software, Inc.)');
-    expect(PRIVACY_HTML).toContain('OpenRouter, Mistral, and LlamaParse');
+    expect(PRIVACY_HTML).toContain('OpenRouter, OpenAI, Anthropic, xAI, Mistral, and LlamaParse');
+    expect(PRIVACY_HTML).toContain('Usage Monitor (usage.jays.services, operated by us)');
   });
 
   it('discloses webhook destination URLs and the Cloudflare Web Analytics beacon', () => {
@@ -162,9 +163,9 @@ describe('shared legal chrome and theme path', () => {
       expect(html).toContain('Congress<span class="dot">.</span>Trade');
     }
     expect(TOS_HTML).toContain('<h1>Terms of Service</h1>');
-    expect(TOS_HTML).toContain('<p class="eff">Effective October 9, 2026</p>');
+    expect(TOS_HTML).toContain('<p class="eff">Effective December 2, 2026</p>');
     expect(PRIVACY_HTML).toContain('<h1>Privacy Policy</h1>');
-    expect(PRIVACY_HTML).toContain('<p class="eff">Effective October 9, 2026</p>');
+    expect(PRIVACY_HTML).toContain('<p class="eff">Effective December 2, 2026</p>');
   });
 
   it('honors the site Light / Dark / System switch on both pages', () => {
