@@ -90,7 +90,6 @@ APP = "congress-trade"
 
 CRON_SCHEDULES = {
     "CI": "23 * * * *",
-    "Effort Issues Sync": "12 6 * * *",
     "Security": "41 10 * * 1",
     "Shared Package Pin Check": "0 13 * * 1",
 }
@@ -101,8 +100,7 @@ DEFAULT_CHECKIN_MARGIN = 15
 # eventually runs, but the start is hours late, so a 15-minute margin
 # false-pages a healthy job.  600 min matches Socratic.Trade #3194
 # (FLEET-INFRA-C1), #3387 (FLEET-INFRA-C3), #3389 (FLEET-INFRA-BY), and
-# Autorotate #219 (FLEET-INFRA-CD).  Effort Issues Sync typically starts
-# 4.3-7.4h after 06:12Z (worst retained 2026-08-31 13:35Z, ~7h 23m).
+# Autorotate #219 (FLEET-INFRA-CD).
 # Do not copy this onto 30-min macos ship crons (FLEET-INFRA-CC / DA / CX):
 # those drop ticks entirely.
 # "CI" is the hourly `23 * * * *` BACKSTOP tick in ci.yml (see the comment at the top of
@@ -115,7 +113,6 @@ DEFAULT_CHECKIN_MARGIN = 15
 # GitHub's side, so a tighter margin would only page on healthy runs.
 CHECKIN_MARGIN_OVERRIDES = {
     "CI": 600,
-    "Effort Issues Sync": 600,
 }
 _CHECKIN_MARGINS_FOLDED = {name.casefold(): margin for name, margin in CHECKIN_MARGIN_OVERRIDES.items()}
 
