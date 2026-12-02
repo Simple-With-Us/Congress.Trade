@@ -67,7 +67,6 @@ on:
       - CI
       - Deploy Coolify (Congress.Trade)
       - Admin Maintenance
-      - Effort Issues Sync
       - Shared Package Pin Check
       - Security
       - Sentry Deploy
