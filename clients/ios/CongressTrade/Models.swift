@@ -88,7 +88,7 @@ final class ClientTrade: Decodable, Identifiable {
         }
     }
 
-    struct Member: Codable {
+    struct Member: Codable, Equatable {
         var id: String?
         var name: String?
         var chamber: String?
@@ -103,7 +103,7 @@ final class ClientTrade: Decodable, Identifiable {
         var title: String?
     }
 
-    struct Asset: Codable {
+    struct Asset: Codable, Equatable {
         var name: String?
         var ticker: String?
         var type: String?
@@ -124,7 +124,7 @@ final class ClientTrade: Decodable, Identifiable {
         }
     }
 
-    struct Transaction: Codable {
+    struct Transaction: Codable, Equatable {
         var date: String?
         var type: String
         var owner: String?
@@ -195,7 +195,7 @@ final class ClientTrade: Decodable, Identifiable {
         }
     }
 
-    struct Filing: Codable {
+    struct Filing: Codable, Equatable {
         var filedDate: String?
         var firstSeenAt: String?
         var sourceUrl: String?
@@ -235,18 +235,17 @@ final class ClientTrade: Decodable, Identifiable {
         case confidence, source
     }
 
-    /// Copies a freshly decoded snapshot over this cached row (upsert path in
-    /// `replaceCache`), so unchanged trades aren't deleted and re-inserted on
-    /// every poll.
+    /// Only mark changed values dirty so a poll returning the same snapshot
+    /// can leave SwiftData and its observers alone.
     func apply(_ item: ClientTrade) {
-        cursor = item.cursor
-        docId = item.docId
-        storedMember = item.storedMember
-        storedAsset = item.storedAsset
-        storedTransaction = item.storedTransaction
-        storedFiling = item.storedFiling
-        confidence = item.confidence
-        source = item.source
+        if cursor != item.cursor { cursor = item.cursor }
+        if docId != item.docId { docId = item.docId }
+        if storedMember != item.storedMember { storedMember = item.storedMember }
+        if storedAsset != item.storedAsset { storedAsset = item.storedAsset }
+        if storedTransaction != item.storedTransaction { storedTransaction = item.storedTransaction }
+        if storedFiling != item.storedFiling { storedFiling = item.storedFiling }
+        if confidence != item.confidence { confidence = item.confidence }
+        if source != item.source { source = item.source }
     }
 }
 

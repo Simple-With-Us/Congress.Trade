@@ -565,6 +565,63 @@ final class CongressTradeTests: XCTestCase {
     }
 
     @MainActor
+    func testPreviousPageReturnsToLastAvailablePageWhenResultsShrink() async {
+        MockURLProtocol.handler = { request in
+            if request.url?.path.hasSuffix("/bootstrap") == true {
+                return Self.response(for: request, json: Self.bootstrapJSON)
+            }
+            let lastPageVanished = request.url?.query?.contains("offset=100") == true
+            return Self.response(
+                for: request,
+                json: Self.feedJSON(items: [], cursor: 0, count: 0, total: lastPageVanished ? 40 : 250, limit: 50)
+            )
+        }
+        let store = CongressTradeStore(
+            api: CongressTradeAPIClient(baseURL: Self.baseURL, tokenStore: MemoryTokenStore(token: nil), session: makeSession()),
+            cursorStore: InMemorySyncCursorStore(),
+            sleeper: { _ in }
+        )
+
+        await store.refresh()
+        await store.goToNextPage()
+        await store.goToNextPage()
+        XCTAssertEqual(store.currentPage, 2)
+        XCTAssertEqual(store.totalPages, 1)
+        XCTAssertTrue(store.canGoToPreviousPage)
+        XCTAssertFalse(store.canGoToNextPage)
+
+        await store.goToPreviousPage()
+        XCTAssertEqual(store.currentPage, 0)
+    }
+
+    @MainActor
+    func testClearingTradeSearchRemovesAllSearchFiltersInOneRequest() async throws {
+        let capture = RequestCapture()
+        installFeedMock(capture: capture, feedJSON: Self.feedJSON(items: [], cursor: 0, count: 0, total: 250, limit: 50))
+        let store = CongressTradeStore(
+            api: CongressTradeAPIClient(baseURL: Self.baseURL, tokenStore: MemoryTokenStore(token: nil), session: makeSession()),
+            cursorStore: InMemorySyncCursorStore(),
+            sleeper: { _ in }
+        )
+
+        await store.setSearch("AAPL")
+        await store.setPoliticianFilter("Taylor Example")
+        await store.setAssetFilter("MSFT")
+        await store.goToNextPage()
+        let before = capture.all(pathContains: "/feed").count
+
+        await store.clearTradeSearch()
+        await store.clearTradeSearch()
+        XCTAssertEqual(capture.all(pathContains: "/feed").count, before + 1)
+        XCTAssertEqual(store.currentPage, 0)
+        XCTAssertTrue(store.politicianFilter.isEmpty)
+        XCTAssertTrue(store.assetFilter.isEmpty)
+        let url = try XCTUnwrap(capture.last(pathContains: "/feed"))
+        let queryNames = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.map(\.name) ?? []
+        XCTAssertTrue(Set(queryNames).isDisjoint(with: ["ticker", "memberName", "offset"]))
+    }
+
+    @MainActor
     func testSwitchingToAmountSortDoesNotRefetchButSwitchingBackToDateDoes() async throws {
         let capture = RequestCapture()
         installFeedMock(capture: capture, feedJSON: Self.feedJSON(items: [], cursor: 0, count: 0, total: 0, limit: 100))
@@ -1955,6 +2012,24 @@ final class CongressTradeTests: XCTestCase {
         XCTAssertNotEqual(before, FeedDashboardView.feedContentDigest([trade]))
     }
 
+    @MainActor
+    func testApplyingIdenticalFeedTradeKeepsCacheCleanButAppliesCorrections() throws {
+        let context = try Self.makeInMemoryModelContext()
+        context.autosaveEnabled = false
+        let cached = Self.makeTrade(id: "tx_cached", cursor: 1)
+        context.insert(cached)
+        try context.save()
+        let incoming = Self.makeTrade(id: cached.id, cursor: 1)
+
+        cached.apply(incoming)
+        XCTAssertFalse(context.hasChanges)
+
+        incoming.filing.filedDate = "2026-12-01"
+        cached.apply(incoming)
+        XCTAssertTrue(context.hasChanges)
+        XCTAssertEqual(cached.filing.filedDate, "2026-12-01")
+    }
+
     func testCachedImageLoaderSessionCarriesSafariUA() {
         let headers = CachedImageLoader.session.configuration.httpAdditionalHeaders
         let ua = headers?["User-Agent"] as? String
@@ -2216,7 +2291,7 @@ final class CongressTradeTests: XCTestCase {
                 "id": "sub_1", "delivery": "sse", "targetUrl": null,
                 "filters": {}, "cursor": 0, "active": true,
                 "createdAt": "2026-07-11T00:00:00Z", "hasSecret": true,
-                "secret": "once-only-secret", "streamUrl": "/api/stream?subscription=sub_1&token=once-only-secret"
+                "secret": "sub-fixture", "streamUrl": "/api/stream?subscription=sub_1&token=sub-fixture"
               }
             }
           }
@@ -2227,7 +2302,7 @@ final class CongressTradeTests: XCTestCase {
             from: Data(json.utf8)
         )
         XCTAssertEqual(decoded.command.status, .succeeded)
-        XCTAssertEqual(decoded.result?.subscription.secret, "once-only-secret")
+        XCTAssertEqual(decoded.result?.subscription.secret, "sub-fixture")
         XCTAssertEqual(decoded.result?.subscription.id, "sub_1")
     }
 
@@ -2873,11 +2948,11 @@ final class CongressTradeTests: XCTestCase {
         let client = CongressTradeAPIClient(
             baseURL: URL(string: "https://example.test/api/client/v1")!,
             tokenStore: MemoryTokenStore(token: nil),
-            deviceEntitlementStore: MemoryTokenStore(token: "device-entitlement-abc")
+            deviceEntitlementStore: MemoryTokenStore(token: "pdf-fixture")
         )
         let request = try client.documentPDFRequest(docId: "H-2026-1")
         XCTAssertNil(request.value(forHTTPHeaderField: "authorization"))
-        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Apple-Device-Entitlement"), "device-entitlement-abc")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Apple-Device-Entitlement"), "pdf-fixture")
     }
 
     /// No cached device token, no session: neither header is sent — the
@@ -2900,11 +2975,11 @@ final class CongressTradeTests: XCTestCase {
         let client = CongressTradeAPIClient(
             baseURL: URL(string: "https://example.test/api/client/v1")!,
             tokenStore: MemoryTokenStore(token: "sess-token"),
-            deviceEntitlementStore: MemoryTokenStore(token: "device-entitlement-abc")
+            deviceEntitlementStore: MemoryTokenStore(token: "dual-fixture")
         )
         let request = try client.documentPDFRequest(docId: "H-2026-1")
         XCTAssertEqual(request.value(forHTTPHeaderField: "authorization"), "Bearer sess-token")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Apple-Device-Entitlement"), "device-entitlement-abc")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Apple-Device-Entitlement"), "dual-fixture")
     }
 
     /// CSV export (`GET /api/export/transactions.csv`) is the other route
@@ -2915,13 +2990,13 @@ final class CongressTradeTests: XCTestCase {
         let client = CongressTradeAPIClient(
             baseURL: Self.baseURL,
             tokenStore: MemoryTokenStore(token: nil),
-            deviceEntitlementStore: MemoryTokenStore(token: "device-entitlement-abc"),
+            deviceEntitlementStore: MemoryTokenStore(token: "csv-fixture"),
             session: session
         )
         let sawExpectedHeader = XCTestExpectation(description: "CSV request carried the device entitlement header")
         MockURLProtocol.handler = { request in
             XCTAssertNil(request.value(forHTTPHeaderField: "authorization"))
-            if request.value(forHTTPHeaderField: "X-Apple-Device-Entitlement") == "device-entitlement-abc" {
+            if request.value(forHTTPHeaderField: "X-Apple-Device-Entitlement") == "csv-fixture" {
                 sawExpectedHeader.fulfill()
             }
             let response = HTTPURLResponse(
@@ -3589,58 +3664,29 @@ final class CongressTradeTests: XCTestCase {
         return (response, Data(json.utf8))
     }
 
-    // MARK: - Trades search slot (board 341d17d2)
+    // MARK: - Trades recovery
 
-    /// The bug: one keystroke set `isApplyingFilters`, which flipped the slot to
-    /// `.updating`, which swapped the `TextField` out of the hierarchy and
-    /// cleared focus — so Trades search was one character per tap.
-    func testSearchSlotDoesNotShowUpdatingWhileFocused() {
+    func testFeedRecoveryKeepsActionableNoticesAndIgnoresCancellation() {
+        XCTAssertEqual(
+            FeedDashboardView.recoveryMessage(notice: "Request failed", isOffline: false, showingSavedTrades: false),
+            "Request failed"
+        )
         XCTAssertNil(
-            FeedDashboardView.searchSlotStatus(
-                notice: nil,
-                isOffline: false,
-                isTradesUpdating: true,
-                isSearchFocused: true
-            ),
-            "A refresh in flight must not replace the field while the user is typing in it."
+            FeedDashboardView.recoveryMessage(notice: "Request cancelled", isOffline: false, showingSavedTrades: false)
+        )
+        XCTAssertNil(
+            FeedDashboardView.recoveryMessage(notice: nil, isOffline: false, showingSavedTrades: false)
         )
     }
 
-    func testSearchSlotShowsUpdatingWhenNotFocused() {
+    func testFeedRecoveryOnlyPromisesSavedTradesWhenRowsAreVisible() {
         XCTAssertEqual(
-            FeedDashboardView.searchSlotStatus(
-                notice: nil,
-                isOffline: false,
-                isTradesUpdating: true,
-                isSearchFocused: false
-            ),
-            .updating
+            FeedDashboardView.recoveryMessage(notice: nil, isOffline: true, showingSavedTrades: true),
+            "Offline.\u{00A0} Showing saved trades."
         )
-    }
-
-    /// `.reload` must still win over focus: it is the only recovery control on
-    /// the tab, so swallowing it to save a keystroke would strand a failed load.
-    func testSearchSlotReloadStillWinsWhileFocused() {
         XCTAssertEqual(
-            FeedDashboardView.searchSlotStatus(
-                notice: "Request failed",
-                isOffline: false,
-                isTradesUpdating: true,
-                isSearchFocused: true
-            ),
-            .reload(message: "Request failed")
-        )
-    }
-
-    func testSearchSlotOfflineReportsOfflineNotTheRawNotice() {
-        XCTAssertEqual(
-            FeedDashboardView.searchSlotStatus(
-                notice: "",
-                isOffline: true,
-                isTradesUpdating: false,
-                isSearchFocused: true
-            ),
-            .reload(message: "You are offline.")
+            FeedDashboardView.recoveryMessage(notice: nil, isOffline: true, showingSavedTrades: false),
+            "You’re offline.\u{00A0} Reconnect to load trades."
         )
     }
 

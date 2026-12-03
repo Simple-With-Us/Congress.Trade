@@ -526,7 +526,9 @@ final class CongressTradeStore: ObservableObject {
     func goToPreviousPage() async {
         guard canGoToPreviousPage else { return }
         await applyingFilterChange {
-            currentPage -= 1
+            // If this page disappeared since the last refresh, jump to the
+            // last page that still exists instead of walking through empty pages.
+            currentPage = min(currentPage - 1, totalPages - 1)
             await refresh()
         }
     }
@@ -606,6 +608,22 @@ final class CongressTradeStore: ObservableObject {
         }
         await applyingFilterChange {
             searchTerm = next
+            currentPage = 0
+            await refresh()
+        }
+    }
+
+    /// Clear the search field and any filters applied by a detail-page handoff
+    /// in one transition so the feed never requests an intermediate filter set.
+    func clearTradeSearch() async {
+        guard searchTerm != nil || !politicianFilter.isEmpty || !assetFilter.isEmpty else {
+            clearFilterIntents()
+            return
+        }
+        await applyingFilterChange {
+            searchTerm = nil
+            politicianFilter = ""
+            assetFilter = ""
             currentPage = 0
             await refresh()
         }
@@ -1071,9 +1089,7 @@ final class CongressTradeStore: ObservableObject {
         )
         let existing = try context.fetch(upsertDescriptor)
         let byID = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var seen = Set<String>()
         for item in response.items {
-            seen.insert(item.id)
             if let cached = byID[item.id] {
                 cached.apply(item)
             } else {
@@ -1089,7 +1105,9 @@ final class CongressTradeStore: ObservableObject {
         if context.hasChanges {
             try context.save()
         }
-        try trimCache(in: context)
+        if seenIDs.count > cacheLimit {
+            try trimCache(in: context)
+        }
     }
 
     /// Confirms a cached trade is still live; removes it locally and returns
