@@ -10,7 +10,7 @@
 
 import { NOT_AFFILIATED_SENTENCE, SITE_FOOTER_DISCLAIMER } from './disclaimers.ts';
 
-const EFFECTIVE_DATE = 'October 9, 2026';
+const EFFECTIVE_DATE = 'December 2, 2026';
 const ENTITY = 'Jay Wedgeworth, LLC d/b/a Congress.Trade';
 const CONTACT = 'support@congress.trade';
 
@@ -204,9 +204,9 @@ export const TOS_HTML = shell(
 <p>These Terms of Service ("Terms") are a binding agreement between you and ${ENTITY} ("Congress.Trade," "we," "us"), governing your access to and use of the Congress.Trade website, API, data feeds, and related services (the "Service").&nbsp; By creating an account, subscribing, or otherwise using the Service, you agree to these Terms.&nbsp; If you do not agree, do not use the Service.</p>
 
 <h2>1. What the Service is</h2>
-<p>Congress.Trade aggregates and presents <strong>public financial-disclosure data</strong> filed by (a) Members and staff of the U.S. House of Representatives and U.S. Senate under the STOCK Act (2012), and (b) certain U.S. Executive Branch officials under the Ethics in Government Act of 1978, as amended — including Periodic Transaction Reports (OGE Form 278-T) published by the U.S. Office of Government Ethics and individual federal agencies.&nbsp; The Service provides tools to explore, analyze, and receive that data (including webhook and SSE delivery).&nbsp; It is an <strong>informational and educational</strong> product, and the underlying filings remain public records of their respective source agencies (the U.S. House Clerk, the U.S. Senate, and the Office of Government Ethics).</p>
+<p>Congress.Trade aggregates and presents <strong>public financial-disclosure data</strong> filed by (a) Members and staff of the U.S. House of Representatives and U.S. Senate under the STOCK Act (2012), and (b) certain U.S. Executive Branch officials under the Ethics in Government Act of 1978, as amended — including Periodic Transaction Reports (OGE Form 278-T) published by the U.S. Office of Government Ethics and individual federal agencies.&nbsp; The Executive Branch filings are <strong>not</strong> STOCK Act disclosures — the STOCK Act's transaction-report regime is the congressional one; they are made under the Ethics in Government Act, including annual public financial disclosure reports (OGE Form 278) as well as the Periodic Transaction Reports (OGE Form 278-T).&nbsp; The Service provides tools to explore, analyze, and receive that data (including webhook and SSE delivery).&nbsp; It is an <strong>informational and educational</strong> product, and the underlying filings remain public records of their respective source agencies (the U.S. House Clerk, the U.S. Senate, and the Office of Government Ethics).</p>
 
-<p>Executive Branch financial disclosure reports are additionally subject to use restrictions under 5 U.S.C. &sect;13107(c) (formerly Ethics in Government Act &sect;105(c)), which limits use of those reports for certain commercial, credit, and solicitation purposes.&nbsp; Congress.Trade's posture toward those restrictions for Executive Branch rows is under ongoing review and may result in changes to how those rows are delivered, gated, or labeled; this Section will be updated when that review concludes.</p>
+<p>Executive Branch financial disclosure reports are additionally subject to use restrictions under 5 U.S.C. &sect;13107(c) (formerly Ethics in Government Act &sect;105(c)), which limits use of those reports for certain commercial, credit, and solicitation purposes.&nbsp; Your use of Executive Branch disclosure data obtained through the Service is subject to those restrictions, and you are responsible for using that data only for lawful purposes.</p>
 
 <div class="callout">
 <strong>Not affiliated with, or endorsed by, any government body.</strong>&nbsp; ${NOT_AFFILIATED_SENTENCE}
