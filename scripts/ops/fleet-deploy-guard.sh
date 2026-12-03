@@ -326,30 +326,31 @@ print(json.dumps(rows))
 DEPLOYS_JSON=""
 DEPLOYS_SOURCE=""
 resolve_deployments() {
-  local api_json="" api_count=-1 db_json="" db_count=-1
+  local api_json="" db_json=""
+  local n_api=-1 n_db=-1
   if api_json=$(read_deployments_api); then
-    api_count=$(printf '%s' "$api_json" | count_deployments)
+    n_api=$(printf '%s' "$api_json" | count_deployments)
   fi
-  if [[ "$api_count" -gt 0 ]]; then
+  if [[ "$n_api" -gt 0 ]]; then
     DEPLOYS_JSON="$api_json"; DEPLOYS_SOURCE="api"
     return 0
   fi
   # API saw nothing (or nothing parseable): cross-check the database.
   if db_json=$(read_deployments_db); then
-    db_count=$(printf '%s' "$db_json" | count_deployments)
-    if [[ "$db_count" -gt 0 ]]; then
-      log "api reported ${api_count} deployment row(s); using database fallback (${db_count} rows) — the API list is not trustworthy on this Coolify version"
+    n_db=$(printf '%s' "$db_json" | count_deployments)
+    if [[ "$n_db" -gt 0 ]]; then
+      log "api reported ${n_api} deployment row(s); using database fallback (${n_db} rows) — the API list is not trustworthy on this Coolify version"
       DEPLOYS_JSON="$db_json"; DEPLOYS_SOURCE="db"
       return 0
     fi
-    if [[ "$db_count" -eq 0 ]]; then
+    if [[ "$n_db" -eq 0 ]]; then
       # Both sources agree there are no deployments: genuinely idle, and the
       # DB read proves the guard CAN see the queue when rows exist.
       DEPLOYS_JSON="[]"; DEPLOYS_SOURCE="db-verified-empty"
       return 0
     fi
   fi
-  if [[ "$ALLOW_EMPTY_DEPLOY_SOURCE" == "1" && "$api_count" -eq 0 ]]; then
+  if [[ "$ALLOW_EMPTY_DEPLOY_SOURCE" == "1" && "$n_api" -eq 0 ]]; then
     log "warn: api reported 0 deployments and the database fallback is unavailable; ALLOW_EMPTY_DEPLOY_SOURCE=1 set, proceeding blind"
     DEPLOYS_JSON="[]"; DEPLOYS_SOURCE="api-empty-allowed"
     return 0
