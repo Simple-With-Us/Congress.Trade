@@ -100,6 +100,8 @@ struct FeedDashboardView: View {
         hasher.combine(trades.count)
         for trade in trades {
             hasher.combine(trade.id)
+            hasher.combine(trade.cursor)
+            hasher.combine(trade.filing.filedDate)
             hasher.combine(trade.transaction.date)
             hasher.combine(trade.transaction.type)
             hasher.combine(trade.transaction.amountMin)
@@ -168,49 +170,24 @@ struct FeedDashboardView: View {
         }
     }
 
-    private var hasActiveTextFilter: Bool {
+    private var hasActiveSearch: Bool {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !store.politicianFilter.isEmpty
+            || !store.assetFilter.isEmpty
     }
 
-    /// Status that occupies the search-field slot. Reload wins over Updating
-    /// because it is actionable. `nil` shows the typed search field.
-    private var tradesSearchSlotStatus: TradesSearchSlotStatus? {
-        Self.searchSlotStatus(
-            notice: store.feedNotice,
-            isOffline: store.isOffline,
-            isTradesUpdating: store.isTradesUpdating,
-            isSearchFocused: searchFocused
-        )
-    }
-
-    /// Pure so it can be tested; the view only supplies the four facts.
-    ///
-    /// The `isSearchFocused` clause is the fix for the one-character-per-tap
-    /// bug.  The slot swaps the `TextField` out of the hierarchy whenever this
-    /// returns non-nil, and the first keystroke sets `isApplyingFilters`
-    /// synchronously, so before this the field was destroyed on keystroke one
-    /// and only came back — unfocused — after the server round trip.  While the
-    /// user is typing, an in-flight refresh is reported by a spinner *inside*
-    /// the field instead (see `TradesUnifiedSearchField.isUpdating`), which
-    /// keeps the field, the caret and the keyboard alive.
-    ///
-    /// `.reload` deliberately still wins over focus: it is the only recovery
-    /// control on this tab, and silently swallowing it to preserve a keystroke
-    /// would leave a failed load with no way out.
-    static func searchSlotStatus(
+    static func recoveryMessage(
         notice: String?,
         isOffline: Bool,
-        isTradesUpdating: Bool,
-        isSearchFocused: Bool
-    ) -> TradesSearchSlotStatus? {
-        if let notice,
-           isOffline || (!notice.isEmpty && !Self.isBenignCancellationNotice(notice)) {
-            return .reload(message: isOffline ? "You are offline." : notice)
+        showingSavedTrades: Bool
+    ) -> String? {
+        if isOffline {
+            return showingSavedTrades
+                ? "Offline.\u{00A0} Showing saved trades."
+                : "You’re offline.\u{00A0} Reconnect to load trades."
         }
-        if isTradesUpdating && !isSearchFocused {
-            return .updating
-        }
-        return nil
+        guard let notice, !notice.isEmpty, !isBenignCancellationNotice(notice) else { return nil }
+        return notice
     }
 
     /// Never the page limit. `CongressTradeStore.tradeCountSummary` owns the
@@ -218,8 +195,8 @@ struct FeedDashboardView: View {
     /// of server-side and client-only filters; the view only supplies the two
     /// facts the store cannot see — what it is actually rendering, and the
     /// live search text.
-    private func tradeCountLabel(showing shown: Int) -> String? {
-        store.tradeCountSummary(visibleCount: shown, localSearchText: searchText).label
+    private func tradeCount(showing shown: Int) -> TradeCountSummary {
+        store.tradeCountSummary(visibleCount: shown, localSearchText: searchText)
     }
 
     @State private var tradesFadeAmount: CGFloat = 0
@@ -229,153 +206,42 @@ struct FeedDashboardView: View {
         // only when an actual filter/sort/cache input changes — not on
         // every body pass.
         let trades = tradesSnapshot
+        let notice = Self.recoveryMessage(
+            notice: store.feedNotice,
+            isOffline: store.isOffline,
+            showingSavedTrades: !trades.isEmpty
+        )
         return NavigationStack {
             VStack(spacing: 0) {
                 FeedDisclaimerHeader(disclaimerExpanded: $disclaimerExpanded) {
                     VStack(spacing: 6) {
                         FeedControlBar()
+                            .simultaneousGesture(TapGesture().onEnded { searchFocused = false })
                         TradesUnifiedSearchField(
                             text: $searchText,
-                            countLabel: tradeCountLabel(showing: trades.count),
+                            count: tradeCount(showing: trades.count),
                             focused: $searchFocused,
-                            status: tradesSearchSlotStatus,
-                            isUpdating: store.isTradesUpdating,
+                            isUpdating: !trades.isEmpty && store.isTradesUpdating,
+                            showsClearButton: !searchText.isEmpty || hasActiveSearch,
                             onSubmit: { applyUnifiedSearch() },
-                            onClear: {
-                                searchText = ""
-                                Task {
-                                    await store.setSearch(nil)
-                                    await store.setPoliticianFilter("")
-                                    await store.setAssetFilter("")
-                                }
-                            },
-                            onReload: { Task { await store.refresh() } }
+                            onClear: clearSearch
                         )
-                        .onChange(of: searchText) { _, _ in
-                            scheduleSearchDebounce()
+                        .onChange(of: searchText) { _, text in
+                            applyUnifiedSearch(after: text.isEmpty ? nil : .milliseconds(320))
                         }
-                        .onChange(of: tradesSearchSlotStatus) { _, status in
-                            // Only `.reload` takes focus away.  Dropping focus
-                            // on `.updating` was the second half of the
-                            // one-character-per-tap bug: it dismissed the
-                            // keyboard on every keystroke.
-                            if case .reload = status { searchFocused = false }
+
+                        if let notice, !trades.isEmpty {
+                            NoticeView(message: notice, retry: retryFeed)
+                                .disabled(store.isRefreshing)
                         }
-                        // Paging lives in the pinned header, not the scrolling list.
-                        if !trades.isEmpty {
+                        if !trades.isEmpty || store.canGoToPreviousPage || store.canGoToNextPage {
                             FeedPaginationBar(showSort: true)
+                                .simultaneousGesture(TapGesture().onEnded { searchFocused = false })
                         }
                     }
                 }
 
-            ScrollView {
-                VStack(spacing: 8) {
-                    Color.clear
-                        .frame(height: 0)
-                        .background(
-                            GeometryReader { g in
-                                Color.clear.preference(
-                                    key: TradesScrollOffsetKey.self,
-                                    value: g.frame(in: .named("tradesScroll")).minY
-                                )
-                            }
-                        )
-                    if trades.isEmpty && !store.isRefreshing {
-                        ContentUnavailableView {
-                            Label(
-                                hasActiveTextFilter ? "No Matching Trades" : "No Trades in Range",
-                                systemImage: "tray"
-                            )
-                        } description: {
-                            Text(
-                                hasActiveTextFilter
-                                    ? "Try another ticker, politician, or state."
-                                    : "Try a wider time range, or pull to refresh."
-                            )
-                        } actions: {
-                            Button("Retry") { Task { await store.refresh() } }
-                                .buttonStyle(.bordered)
-                                .clipShape(Capsule())
-                        }
-                        .padding(.top, 40)
-                    }
-
-                    if horizontalSizeClass == .regular {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 360, maximum: 600), spacing: 12)], spacing: 12) {
-                            ForEach(trades) { trade in
-                                TradeCard(
-                                    trade: trade,
-                                    onRowTap: { selectedTrade = trade },
-                                    onPoliticianTap: trade.member.id.map { memberId in
-                                        {
-                                            selectedPolitician = MemberSheetTarget(
-                                                id: memberId,
-                                                name: trade.member.name ?? "Politician",
-                                                photoUrl: trade.member.photoUrl
-                                            )
-                                        }
-                                    },
-                                    onTickerTap: trade.asset.ticker.map { ticker in
-                                        { selectedTicker = TickerSheetTarget(ticker: ticker) }
-                                    }
-                                )
-                            }
-                        }
-                    } else {
-                        LazyVStack(spacing: 8) {
-                            ForEach(trades) { trade in
-                                TradeCard(
-                                    trade: trade,
-                                    onRowTap: { selectedTrade = trade },
-                                    onPoliticianTap: trade.member.id.map { memberId in
-                                        {
-                                            selectedPolitician = MemberSheetTarget(
-                                                id: memberId,
-                                                name: trade.member.name ?? "Politician",
-                                                photoUrl: trade.member.photoUrl
-                                            )
-                                        }
-                                    },
-                                    onTickerTap: trade.asset.ticker.map { ticker in
-                                        { selectedTicker = TickerSheetTarget(ticker: ticker) }
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    AppLegalFooter()
-                        .padding(.top, 8)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            // Rows dissolve over the top 0.2 inch (about 32 pt) instead of
-            // being cut off hard under the filter strip.
-            // The fade only shows once rows have scrolled under the strip; at
-            // rest the first card stays fully visible.
-            .coordinateSpace(name: "tradesScroll")
-            .onPreferenceChange(TradesScrollOffsetKey.self) { offset in
-                // Two states only (at rest / scrolled), so the feed re-renders
-                // twice per scroll gesture, not on every point of movement.
-                // Separate on/off thresholds so it cannot flap at the boundary.
-                let next: CGFloat = tradesFadeAmount == 1 ? (offset < -0.5 ? 1 : 0) : (offset < -4 ? 1 : 0)
-                if next != tradesFadeAmount { tradesFadeAmount = next }
-            }
-            .mask(
-                VStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [Color.black.opacity(1 - tradesFadeAmount), .black],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 32)
-                    Rectangle().fill(Color.black).frame(maxWidth: .infinity)
-                }
-            )
+                tradeList(trades, notice: notice)
             }
             .background(AppTheme.headerChrome)
             .navigationBarTitleDisplayMode(.inline)
@@ -416,15 +282,6 @@ struct FeedDashboardView: View {
                         .tint(AppTheme.wordInk)
                 }
             }
-            .refreshable { await store.refresh() }
-            .overlay {
-                if store.isRefreshing && cachedTrades.isEmpty {
-                    ProgressView()
-                        .controlSize(.large)
-                        .padding(24)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-                }
-            }
             .sheet(item: $selectedTrade) { trade in
                 TradeDetailView(trade: trade)
                     .presentationDetents([.medium, .large])
@@ -462,51 +319,164 @@ struct FeedDashboardView: View {
                     store.endFilterChange()
                 }
             }
-            .simultaneousGesture(
-                TapGesture().onEnded { searchFocused = false }
-            )
             .task(id: filterSignature) {
                 tradesSnapshot = computeFilteredTrades()
             }
         }
     }
 
-    private func scheduleFilterApply(_ work: @escaping @MainActor () async -> Void) {
+    private func tradeList(_ trades: [ClientTrade], notice: String?) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 8) {
+                    Color.clear
+                        .frame(height: 0)
+                        .background(
+                            GeometryReader { geometry in
+                                Color.clear.preference(
+                                    key: TradesScrollOffsetKey.self,
+                                    value: geometry.frame(in: .named("tradesScroll")).minY
+                                )
+                            }
+                        )
+                        .id("trades-top")
+
+                    if trades.isEmpty {
+                        emptyFeed(notice: notice)
+                    } else if horizontalSizeClass == .regular {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 360, maximum: 600), spacing: 12)], spacing: 12) {
+                            tradeCards(trades)
+                        }
+                    } else {
+                        LazyVStack(spacing: 8) {
+                            tradeCards(trades)
+                        }
+                    }
+
+                    AppLegalFooter()
+                        .padding(.top, 8)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: store.currentPage) { _, _ in
+                proxy.scrollTo("trades-top", anchor: .top)
+            }
+            .refreshable { await store.refresh() }
+            .simultaneousGesture(TapGesture().onEnded { searchFocused = false })
+            // Fade rows into the pinned controls once they scroll under them.
+            .coordinateSpace(name: "tradesScroll")
+            .onPreferenceChange(TradesScrollOffsetKey.self) { offset in
+                // Two thresholds keep the mask from flickering at the top.
+                let next: CGFloat = tradesFadeAmount == 1 ? (offset < -0.5 ? 1 : 0) : (offset < -4 ? 1 : 0)
+                if next != tradesFadeAmount { tradesFadeAmount = next }
+            }
+            .mask(
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [Color.black.opacity(1 - tradesFadeAmount), .black],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 32)
+                    Rectangle().fill(Color.black).frame(maxWidth: .infinity)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            )
+        }
+    }
+
+    private func tradeCards(_ trades: [ClientTrade]) -> some View {
+        ForEach(trades) { trade in
+            TradeCard(
+                trade: trade,
+                onRowTap: { selectedTrade = trade },
+                onPoliticianTap: trade.member.id.map { memberId in
+                    {
+                        selectedPolitician = MemberSheetTarget(
+                            id: memberId,
+                            name: trade.member.name ?? "Politician",
+                            photoUrl: trade.member.photoUrl
+                        )
+                    }
+                },
+                onTickerTap: trade.asset.ticker.map { ticker in
+                    { selectedTicker = TickerSheetTarget(ticker: ticker) }
+                }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func emptyFeed(notice: String?) -> some View {
+        if store.isTradesUpdating || (store.feed == nil && notice == nil) {
+            ProgressView(store.feed == nil ? "Loading trades…" : "Updating results…")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 48)
+        } else if let notice {
+            ContentUnavailableView {
+                Label("Trades Unavailable", systemImage: store.isOffline ? "wifi.slash" : "exclamationmark.circle")
+            } description: {
+                Text(notice)
+            } actions: {
+                Button("Retry", action: retryFeed)
+                    .buttonStyle(.bordered)
+            }
+        } else {
+            ContentUnavailableView {
+                Label(hasActiveSearch ? "No Matching Trades" : "No Trades on This Page", systemImage: "tray")
+            } description: {
+                if store.canGoToPreviousPage {
+                    Text("Go to the previous page for earlier results.")
+                } else if hasActiveSearch {
+                    Text("Try a different search or clear it to see more trades.")
+                } else {
+                    Text("Try a wider time range or change the filters.")
+                }
+            } actions: {
+                if hasActiveSearch {
+                    Button("Clear Search", action: clearSearch)
+                        .buttonStyle(.bordered)
+                }
+            }
+        }
+    }
+
+    private func retryFeed() {
+        Task { await store.refresh() }
+    }
+
+    private func clearSearch() {
+        if searchText.isEmpty {
+            applyUnifiedSearch()
+        } else {
+            searchText = ""
+        }
+    }
+
+    private func applyUnifiedSearch(after delay: Duration? = nil) {
         filterTask?.cancel()
+        openSearchIntent()
+        let term = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         filterTask = Task {
-            try? await Task.sleep(for: .milliseconds(320))
+            if let delay {
+                try? await Task.sleep(for: delay)
+            }
             guard !Task.isCancelled else { return }
-            await work()
-        }
-    }
 
-    /// Submit path for the unified search field: reaches the server via
-    /// `CongressTradeStore.setSearch` (ticker-vs-politician-name heuristic
-    /// lives in `CongressTradeStore.looksLikeTicker`) immediately, rather
-    /// than waiting for the typing debounce below.
-    private func applyUnifiedSearch() {
-        filterTask?.cancel()
-        openSearchIntent()
-        Task {
-            await store.setSearch(searchText)
-            closeSearchIntent()
-        }
-    }
-
-    /// Typing itself only needs the already-loaded page's local re-filter
-    /// (`filteredTrades`, via `TradeSearch.matches`, recomputes automatically
-    /// off `searchText` — no explicit trigger needed); this debounce is
-    /// purely so a pause in typing also reaches the server, same 320ms
-    /// pattern `scheduleFilterApply` used for the old per-field search.
-    ///
-    /// The store is told a filter change is pending BEFORE the debounce runs,
-    /// so the "updating" indicator covers the wait the user actually feels
-    /// (debounce + round trip) rather than lighting up 320ms late.
-    private func scheduleSearchDebounce() {
-        openSearchIntent()
-        scheduleFilterApply { [searchText] in
-            await store.setSearch(searchText)
-            closeSearchIntent()
+            if term.isEmpty {
+                await store.clearTradeSearch()
+            } else {
+                await store.setSearch(term)
+            }
+            if !Task.isCancelled {
+                closeSearchIntent()
+            }
         }
     }
 
@@ -895,13 +865,6 @@ struct AppLegalFooter: View {
     }
 }
 
-/// Occupies the Trades search-field geometry so a reload / updating message
-/// does not add a second row. The typed query stays on the binding.
-enum TradesSearchSlotStatus: Equatable {
-    case updating
-    case reload(message: String)
-}
-
 /// The one chrome every interactive control on these screens wears — filter
 /// pills, both sort controls, and every pagination bar. Before this the Trades
 /// tab carried three unrelated languages at once: capsule pills for filters, a
@@ -1088,12 +1051,17 @@ struct PaginationBar: View {
     var sortControls: AnyView? = nil
 
     private var pageLabel: String {
-        "\(CompactFormat.count(currentPage + 1)) of \(CompactFormat.count(totalPages))"
+        let page = CompactFormat.count(currentPage + 1)
+        return currentPage >= totalPages ? "Page \(page)" : "\(page) of \(CompactFormat.count(totalPages))"
+    }
+
+    private var showsPageControls: Bool {
+        totalPages > 1 || canGoPrevious
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            if totalPages > 1 {
+            if showsPageControls {
                 HStack(spacing: 8) {
                     Button(action: onPrevious) {
                         ControlChip(isEnabled: canGoPrevious, compact: true) {
@@ -1132,7 +1100,7 @@ struct PaginationBar: View {
                 }
             }
 
-            if sortControls != nil || totalPages > 1 {
+            if sortControls != nil || showsPageControls {
                 Spacer(minLength: 4)
             }
 
@@ -1301,56 +1269,40 @@ struct FilterMenuLabel: View {
 /// pausing while typing (`FeedDashboardView.scheduleSearchDebounce`) also
 /// reaches the server via `CongressTradeStore.setSearch`.
 struct TradesUnifiedSearchField: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding var text: String
-    var countLabel: String? = nil
+    var count: TradeCountSummary
     var focused: FocusState<Bool>.Binding
-    var status: TradesSearchSlotStatus? = nil
-    /// Refresh in flight.  Shown as a spinner inside the field so the field is
-    /// never swapped out from under someone who is typing.
-    var isUpdating: Bool = false
-    var onSubmit: () -> Void = {}
-    var onClear: () -> Void = {}
-    var onReload: () -> Void = {}
+    var isUpdating: Bool
+    var showsClearButton: Bool
+    var onSubmit: () -> Void
+    var onClear: () -> Void
 
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Group {
-                if let status {
-                    statusSlot(status)
-                } else {
-                    searchSlot
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
-            .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(AppTheme.border(cornerRadius: 10))
-
-            if let countLabel {
-                Text(countLabel)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.primary)
-                    .contentTransition(.numericText())
-                    .lineLimit(1)
-                    .fixedSize()
-                    // Without its own label this inherited the container's, so
-                    // the number itself — the only thing it conveys — was never
-                    // announced.
-                    .accessibilityLabel("\(countLabel) matching")
-            }
-        }
-        .animation(.easeInOut(duration: 0.15), value: status)
+    private var showsInlineCount: Bool {
+        guard case .total = count else { return false }
+        return !dynamicTypeSize.isAccessibilitySize
     }
 
-    private var searchSlot: some View {
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 8) {
+                searchField
+                if showsInlineCount {
+                    countLabel
+                }
+            }
+            if !showsInlineCount {
+                countLabel
+            }
+        }
+    }
+
+    private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-                // Decorative twin of the field's own label.
                 .accessibilityHidden(true)
-            TextField("Name, ticker, state, or party", text: $text)
+            TextField("Search Trades", text: $text)
                 .neverAutocapitalized()
                 .autocorrectionDisabled()
                 .font(.subheadline)
@@ -1360,66 +1312,50 @@ struct TradesUnifiedSearchField: View {
                     onSubmit()
                     focused.wrappedValue = false
                 }
-                // Labelled here rather than on the enclosing HStack.  A label on
-                // a non-element container is inherited by every child, which is
-                // what made the magnifier, the count and the Reload button all
-                // announce the search field's label.
                 .accessibilityLabel("Search trades by politician name, ticker, state, or party")
+
             if isUpdating {
                 ProgressView()
                     .controlSize(.mini)
-                    .transition(.opacity)
                     .accessibilityLabel("Updating results")
             }
-            if !text.isEmpty {
-                Button {
-                    withAnimation { text = "" }
-                    onClear()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
+            if showsClearButton {
+                Button(action: onClear) {
+                    Label("Clear Search", systemImage: "xmark.circle.fill")
+                        .labelStyle(.iconOnly)
                         .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Clear Search")
             }
         }
-        .animation(.easeInOut(duration: 0.15), value: isUpdating)
+        .padding(.leading, 12)
+        .padding(.trailing, showsClearButton ? 0 : 12)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .background(AppTheme.panel, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(AppTheme.border(cornerRadius: 10))
     }
 
     @ViewBuilder
-    private func statusSlot(_ status: TradesSearchSlotStatus) -> some View {
-        switch status {
-        case .updating:
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.mini)
-                Text("Updating results…")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            // One element, announced once, instead of two children that each
-            // inherited the container's label.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Updating results")
-        case .reload(let message):
-            HStack(spacing: 8) {
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                Spacer(minLength: 4)
-                Button("Reload", action: onReload)
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
-                    .clipShape(Capsule())
-                    // The button used to inherit the container label and so
-                    // announced as "Request failed, button", which says nothing
-                    // about what it does.  The failure text belongs in the hint.
-                    .accessibilityLabel("Reload trades")
-                    .accessibilityHint(message)
-            }
+    private var countLabel: some View {
+        if let label = count.label {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .contentTransition(.numericText())
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: showsInlineCount, vertical: true)
+                .accessibilityLabel(countAccessibilityLabel(label))
         }
+    }
+
+    private func countAccessibilityLabel(_ label: String) -> String {
+        if case .total = count {
+            return "\(label) matching trades"
+        }
+        return label
     }
 }
 
