@@ -595,6 +595,34 @@ final class CongressTradeTests: XCTestCase {
     }
 
     @MainActor
+    func testPreviousPageMovesBackOnePageWhenFeedReportsZeroTotal() async {
+        MockURLProtocol.handler = { request in
+            if request.url?.path.hasSuffix("/bootstrap") == true {
+                return Self.response(for: request, json: Self.bootstrapJSON)
+            }
+            let total = request.url?.query?.contains("offset=100") == true ? 0 : 250
+            return Self.response(
+                for: request,
+                json: Self.feedJSON(items: [], cursor: 0, count: 0, total: total, limit: 50)
+            )
+        }
+        let store = CongressTradeStore(
+            api: CongressTradeAPIClient(baseURL: Self.baseURL, tokenStore: MemoryTokenStore(token: nil), session: makeSession()),
+            cursorStore: InMemorySyncCursorStore(),
+            sleeper: { _ in }
+        )
+
+        await store.refresh()
+        await store.goToNextPage()
+        await store.goToNextPage()
+        XCTAssertEqual(store.currentPage, 2)
+        XCTAssertEqual(store.tradeTotal, 0)
+
+        await store.goToPreviousPage()
+        XCTAssertEqual(store.currentPage, 1)
+    }
+
+    @MainActor
     func testClearingTradeSearchRemovesAllSearchFiltersInOneRequest() async throws {
         let capture = RequestCapture()
         installFeedMock(capture: capture, feedJSON: Self.feedJSON(items: [], cursor: 0, count: 0, total: 250, limit: 50))

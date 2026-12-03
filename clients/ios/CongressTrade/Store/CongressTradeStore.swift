@@ -526,9 +526,11 @@ final class CongressTradeStore: ObservableObject {
     func goToPreviousPage() async {
         guard canGoToPreviousPage else { return }
         await applyingFilterChange {
-            // If this page disappeared since the last refresh, jump to the
-            // last page that still exists instead of walking through empty pages.
-            currentPage = min(currentPage - 1, totalPages - 1)
+            currentPage -= 1
+            // Clamp to the last available page when the current response confirms its total.
+            if let reportedTotal = feed?.total, reportedTotal > 0 {
+                currentPage = min(currentPage, totalPages - 1)
+            }
             await refresh()
         }
     }
@@ -1105,9 +1107,7 @@ final class CongressTradeStore: ObservableObject {
         if context.hasChanges {
             try context.save()
         }
-        if seenIDs.count > cacheLimit {
-            try trimCache(in: context)
-        }
+        try trimCache(in: context)
     }
 
     /// Confirms a cached trade is still live; removes it locally and returns

@@ -216,6 +216,7 @@ struct FeedDashboardView: View {
                 FeedDisclaimerHeader(disclaimerExpanded: $disclaimerExpanded) {
                     VStack(spacing: 6) {
                         FeedControlBar()
+                            .simultaneousGesture(TapGesture().onEnded { searchFocused = false })
                         TradesUnifiedSearchField(
                             text: $searchText,
                             count: tradeCount(showing: trades.count),
@@ -235,6 +236,7 @@ struct FeedDashboardView: View {
                         }
                         if !trades.isEmpty || store.canGoToPreviousPage || store.canGoToNextPage {
                             FeedPaginationBar(showSort: true)
+                                .simultaneousGesture(TapGesture().onEnded { searchFocused = false })
                         }
                     }
                 }
