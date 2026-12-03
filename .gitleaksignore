@@ -59,7 +59,7 @@ f6b1d492e7f3f8db346412958cde59eff2342e6f:.gitleaksignore:generic-api-key:26
 # renamed and split onto their own line in a follow-up commit, but the introducing
 # commit stays inside the PR base..head range the hosted scan covers, so its
 # fingerprint is required.
-6d91cbe6271d343db64ea642275e7f0f8d14260f:scripts/ops/fleet-deploy-guard.sh:generic-api-key:326
+6d91cbe6271d343db64ea642275e7f0f8d14260f:scripts/ops/fleet-deploy-guard.sh:generic-api-key:327
 #
 # Same OPS-996 harness, belt and braces for the hosted scanner's pinned
 # gitleaks version: the offline test harness passes a dummy token value to the
