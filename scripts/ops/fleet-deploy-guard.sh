@@ -276,6 +276,9 @@ else:
 '
 }
 
+# Rows are bounded to the last 7 days: unlike the API's live queue list, this
+# table keeps history, and an abandoned row stuck in 'in_progress' must not
+# read as a build running forever and hold every future trigger.
 # OPS-996 fallback source: Coolify's own deployment queue table.  The API on
 # 4.5.0 can report an empty list while this table holds queued and running
 # deployments, so when the API says zero this is the source of truth.  Emits
@@ -290,8 +293,7 @@ read_deployments_db() {
            CASE WHEN q.force_rebuild THEN 't' ELSE 'f' END
       FROM application_deployment_queues q
       JOIN applications a ON a.id = q.application_id
-     WHERE q.status IN ('queued', 'in_progress')
-        OR q.created_at >= NOW() - INTERVAL '7 days'
+     WHERE q.created_at >= NOW() - INTERVAL '7 days'
      ORDER BY q.created_at DESC
      LIMIT 200" 2>/dev/null) || return 1
   printf '%s' "$raw" | python3 -c '
