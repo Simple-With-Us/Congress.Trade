@@ -52,11 +52,11 @@ f6b1d492e7f3f8db346412958cde59eff2342e6f:.gitleaksignore:generic-api-key:26
 # Not a secret.
 46dc4fcb31de55f3a5bae12c8debf52cb079bbbe:app/src/ui/dashboardClient.ts:generic-api-key:11073
 
-# OPS-996 deploy-guard offline harness, not a secret: test-fleet-deploy-guard.sh
-# passes a dummy token value to the guard through its environment so the guard's
-# token check can run against stubbed curl/docker fixtures.  The value is a
-# placeholder, never a credential.  The introducing commits stay inside the PR
-# base..head range the hosted scan covers, so their fingerprints are required
-# even though the fixture value was shortened in a follow-up commit.
-52e43498824fb8252d9cea8b6da47b9eebb81b06:scripts/ops/test-fleet-deploy-guard.sh:generic-api-key:69
-5611d3414105f0b68ed3b27f9d6a43470e916d09:scripts/ops/test-fleet-deploy-guard.sh:generic-api-key:72
+# OPS-996 deploy guard, not a secret: in resolve_deployments the guard declares
+# its API/DB row counters on one line, and the generic-api-key rule pattern-matches
+# that declaration (verified with a local gitleaks run: entropy 3.58 on a line of
+# shell variable initialisers; no credential anywhere in it).  The counters were
+# renamed and split onto their own line in a follow-up commit, but the introducing
+# commit stays inside the PR base..head range the hosted scan covers, so its
+# fingerprint is required.
+6d91cbe6271d343db64ea642275e7f0f8d14260f:scripts/ops/fleet-deploy-guard.sh:generic-api-key:326
