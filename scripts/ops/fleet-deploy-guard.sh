@@ -276,9 +276,13 @@ else:
 '
 }
 
-# Rows are bounded to the last 7 days: unlike the API's live queue list, this
-# table keeps history, and an abandoned row stuck in 'in_progress' must not
-# read as a build running forever and hold every future trigger.
+# Rows are bounded by status: unlike the API's live queue list, this table
+# keeps history, and an abandoned row stuck in 'in_progress' must not read
+# as a build running forever and hold every future trigger.  Live statuses
+# (in_progress / building / running) count only while the row is under 6
+# hours old -- no fleet build runs anywhere near that long, so a live row
+# older than that is abandoned.  Every other status keeps the 7-day window,
+# whose fleet-wide row count stays the source-health signal.
 # OPS-996 fallback source: Coolify's own deployment queue table.  The API on
 # 4.5.0 can report an empty list while this table holds queued and running
 # deployments, so when the API says zero this is the source of truth.  Emits
@@ -293,9 +297,12 @@ read_deployments_db() {
            CASE WHEN q.force_rebuild THEN 't' ELSE 'f' END
       FROM application_deployment_queues q
       JOIN applications a ON a.id = q.application_id
-     WHERE q.created_at >= NOW() - INTERVAL '7 days'
+     WHERE (q.status IN ('in_progress', 'building', 'running')
+              AND q.created_at >= NOW() - INTERVAL '6 hours')
+        OR (q.status NOT IN ('in_progress', 'building', 'running')
+              AND q.created_at >= NOW() - INTERVAL '7 days')
      ORDER BY q.created_at DESC
-     LIMIT 200" 2>/dev/null) || return 1
+     LIMIT 2000" 2>/dev/null) || return 1
   printf '%s' "$raw" | python3 -c '
 import json,sys
 rows=[]
