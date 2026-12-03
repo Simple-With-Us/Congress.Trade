@@ -66,9 +66,10 @@ run_guard() {
   local dir="$WORK/$name"
   mkdir -p "$dir/state"
   printf 'APP_UUID=app-uuid-1\nAPP_NAME=TestApp\nHEALTH_URL=\n' > "$dir/app.env"
-  printf 'COOLIFY_TOKEN=test-token\n' > "$dir/shared.env"
+  : > "$dir/shared.env"
   GUARD_OUT="$dir/out.log"
   env -i PATH="$FAKEBIN:/usr/bin:/bin" HOME="$dir" \
+    COOLIFY_TOKEN="fixture-token" \
     FIXTURE_API="${FIXTURE_API:-empty}" FIXTURE_DB="${FIXTURE_DB:-fail}" \
     GUARD_CONF="$dir/app.env" SHARED_ENV="$dir/shared.env" \
     STATE_DIR="$dir/state" LOCK_FILE="$dir/guard.lock" \
