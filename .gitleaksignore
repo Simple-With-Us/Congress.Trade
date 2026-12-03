@@ -51,3 +51,12 @@ f6b1d492e7f3f8db346412958cde59eff2342e6f:.gitleaksignore:generic-api-key:26
 # already on main; the line moved because the client gained the failure panels.
 # Not a secret.
 46dc4fcb31de55f3a5bae12c8debf52cb079bbbe:app/src/ui/dashboardClient.ts:generic-api-key:11073
+
+# OPS-996 deploy-guard offline harness, not a secret: test-fleet-deploy-guard.sh
+# passes a dummy token value to the guard through its environment so the guard's
+# token check can run against stubbed curl/docker fixtures.  The value is a
+# placeholder, never a credential.  The introducing commits stay inside the PR
+# base..head range the hosted scan covers, so their fingerprints are required
+# even though the fixture value was shortened in a follow-up commit.
+52e43498824fb8252d9cea8b6da47b9eebb81b06:scripts/ops/test-fleet-deploy-guard.sh:generic-api-key:69
+5611d3414105f0b68ed3b27f9d6a43470e916d09:scripts/ops/test-fleet-deploy-guard.sh:generic-api-key:72
