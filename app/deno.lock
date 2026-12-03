@@ -10,7 +10,7 @@
     "npm:@sentry/cli@^3.8.0": "3.8.2",
     "npm:@sentry/deno@^11.4.0": "11.10.0",
     "npm:@types/node@26.6.6": "26.6.6",
-    "npm:@typescript-eslint/eslint-plugin@^8.71.0": "8.72.1_@typescript-eslint+parser@8.72.1_eslint@10.13.0_typescript@6.0.3",
+    "npm:@typescript-eslint/eslint-plugin@^8.71.0": "8.72.1_@typescript-eslint+parser@8.72.1__eslint@10.13.0__typescript@6.0.3_eslint@10.13.0_typescript@6.0.3",
     "npm:@typescript-eslint/parser@^8.71.0": "8.72.1_eslint@10.13.0_typescript@6.0.3",
     "npm:@vitest/coverage-v8@^5.0.3": "5.0.5_vitest@5.0.5_@types+node@26.6.6_esbuild@0.28.2_jsdom@31.0.0",
     "npm:esbuild@0.28.2": "0.28.2",
@@ -25,7 +25,7 @@
     "npm:typescript@6": "6.0.3",
     "npm:unpdf@2": "2.0.0",
     "npm:vite@^8.3.2": "8.3.5_@types+node@26.6.6_esbuild@0.28.2",
-    "npm:vitest@^5.0.3": "5.0.5_@types+node@26.6.6_@vitest+coverage-v8@5.0.5_jsdom@31.0.0_vite@8.3.5_esbuild@0.28.2",
+    "npm:vitest@^5.0.3": "5.0.5_@types+node@26.6.6_@vitest+coverage-v8@5.0.5_jsdom@31.0.0_vite@8.3.5__@types+node@26.6.6__esbuild@0.28.2_esbuild@0.28.2",
     "npm:zod@^4.6.5": "4.6.7"
   },
   "npm": {
@@ -892,7 +892,7 @@
         "@types/node"
       ]
     },
-    "@typescript-eslint/eslint-plugin@8.72.1_@typescript-eslint+parser@8.72.1_eslint@10.13.0_typescript@6.0.3": {
+    "@typescript-eslint/eslint-plugin@8.72.1_@typescript-eslint+parser@8.72.1__eslint@10.13.0__typescript@6.0.3_eslint@10.13.0_typescript@6.0.3": {
       "integrity": "sha512-5CokTWXpmbylfFabsbvHC0CAw3XLaGnoa+nFJX5FR592h/LoZsENUE6p/rg5xvkKrFEXz6pYmgI29AgXc2N3BQ==",
       "dependencies": [
         "@eslint-community/regexpp",
@@ -1013,7 +1013,7 @@
         "@vitest/istanbul-lib-coverage"
       ]
     },
-    "@vitest/mocker@5.0.5_vite@8.3.5_@types+node@26.6.6_esbuild@0.28.2": {
+    "@vitest/mocker@5.0.5_vite@8.3.5__@types+node@26.6.6__esbuild@0.28.2_@types+node@26.6.6_esbuild@0.28.2": {
       "integrity": "sha512-xLL3lkDegJZw+MGoGaCCsFayDZthGgpAtr3Vziyfc4p7xH89K7KRPcRBBh/kEYm0Aqkt5DtTmkYpBtRV/FrHZg==",
       "dependencies": [
         "@jridgewell/trace-mapping",
@@ -1995,7 +1995,7 @@
       ],
       "bin": true
     },
-    "vitest@5.0.5_@types+node@26.6.6_@vitest+coverage-v8@5.0.5_jsdom@31.0.0_vite@8.3.5_esbuild@0.28.2": {
+    "vitest@5.0.5_@types+node@26.6.6_@vitest+coverage-v8@5.0.5_jsdom@31.0.0_vite@8.3.5__@types+node@26.6.6__esbuild@0.28.2_esbuild@0.28.2": {
       "integrity": "sha512-cPODOMF8YnkiiYtDdHo6n4wWmBrOBBbOIYH2d33M4l3CdNn72h+qMmO6uXffUN6A5AZFXNND/d+krS9mgkXRfg==",
       "dependencies": [
         "@types/chai",
@@ -2120,8 +2120,10 @@
         "npm:zod@^4.6.5"
       ],
       "overrides": {
-        "minimatch": "^11.0.1",
-        "undici": "^8.12.3"
+        "minimatch": "^11.0.8",
+        "undici": "^8.12.3",
+        "cross-spawn": "^7.1.0",
+        "ws": "^8.23.0"
       }
     }
   }
