@@ -36,6 +36,18 @@
 #      never while a build for this app is in flight.
 #   4. EXCEPT when the app is actually down — recovery ignores the rate limit.
 #
+# OPS-996 (2026-10-25): on Coolify 4.5.0, GET /api/v1/deployments returns an
+# empty list with HTTP 200 even while deployments exist, so an API-only guard
+# saw zero rows forever, never created pending_since, and exited 0 every
+# minute — overlap protection silently off since 2026-09-01.  The guard now
+# cross-checks the Coolify database (application_deployment_queues, via the
+# coolify-db container) whenever the API reports zero rows, treats an
+# unrecognised payload shape as an error instead of an empty list, and FAILS
+# LOUDLY (exit 1 + notify) when no source can see deployments.  Every run
+# that reads a source successfully stamps $STATE_DIR/last_ok, and
+# `fleet-deploy-guard.sh <app-key> --self-test` probes both sources and
+# reports which one can engage.
+#
 # Secrets are read from files and passed via a 0600 header file; never logged.
 
 set -uo pipefail
@@ -54,7 +66,7 @@ fi
 GITHUB_REPO="${GITHUB_REPO:-Simple-With-Us/Congress.Trade}"
 GITHUB_API="${GITHUB_API:-https://api.github.com}"
 
-CONF="/etc/fleet-deploy-guard.d/${APP_KEY}.env"
+CONF="${GUARD_CONF:-/etc/fleet-deploy-guard.d/${APP_KEY}.env}"
 SHARED_ENV="${SHARED_ENV:-/etc/congress-health-recover.env}"
 # shellcheck disable=SC1090
 [[ -r "$SHARED_ENV" ]] && { set -a; . "$SHARED_ENV"; set +a; }
@@ -72,6 +84,15 @@ SELF_GRACE_SEC="${SELF_GRACE_SEC:-600}"
 STATE_DIR="${STATE_DIR:-/var/lib/fleet-deploy-guard/${APP_KEY}}"
 LOCK_FILE="${LOCK_FILE:-/var/lock/fleet-deploy-guard-${APP_KEY}.lock}"
 LOG_TAG="${LOG_TAG:-fleet-deploy-guard-${APP_KEY}}"
+# OPS-996: database fallback source (Coolify's own postgres).  The API stays
+# primary; the DB is consulted whenever the API reports zero deployments.
+COOLIFY_DB_CONTAINER="${COOLIFY_DB_CONTAINER:-coolify-db}"
+COOLIFY_DB_USER="${COOLIFY_DB_USER:-coolify}"
+COOLIFY_DB_NAME="${COOLIFY_DB_NAME:-coolify}"
+# Set ALLOW_EMPTY_DEPLOY_SOURCE=1 only on a host that has genuinely never
+# deployed anything; otherwise zero rows from the API with no working DB
+# fallback is treated as blindness and fails loudly.
+ALLOW_EMPTY_DEPLOY_SOURCE="${ALLOW_EMPTY_DEPLOY_SOURCE:-0}"
 
 mkdir -p "$STATE_DIR"
 PENDING_FILE="$STATE_DIR/pending_since"
@@ -214,7 +235,7 @@ for f in files:
 # truncated mid-JSON — the guard then logged "could not parse deployments
 # payload" every tick and went blind for the whole build (observed 2026-08-12:
 # four UM deploys queued up unconalesced behind one failing build).
-read_deployments() {
+read_deployments_api() {
   local attempt json
   for attempt in 1 2; do
     json=$(api GET "/api/v1/deployments")
@@ -227,10 +248,140 @@ read_deployments() {
   return 1
 }
 
-DEPLOYS_JSON=$(read_deployments) || {
-  log "could not read deployments (unreachable or truncated after retry)"
-  exit 1
+# Count the deployment rows in a payload using the same shape rules as the
+# main parser.  Prints the row count, or -1 when the shape is unrecognised.
+count_deployments() {
+  python3 -c '
+import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print(-1); raise SystemExit
+if isinstance(d, list):
+    print(len(d))
+elif isinstance(d, dict):
+    inner = d.get("data", d.get("deployments"))
+    if isinstance(inner, list):
+        print(len(inner))
+    elif isinstance(inner, dict):
+        print(len(inner))
+    elif d and all(str(k).isdigit() for k in d.keys()):
+        print(len(d))
+    elif not d:
+        print(0)
+    else:
+        print(-1)
+else:
+    print(-1)
+'
 }
+
+# OPS-996 fallback source: Coolify's own deployment queue table.  The API on
+# 4.5.0 can report an empty list while this table holds queued and running
+# deployments, so when the API says zero this is the source of truth.  Emits
+# the same JSON row shape the parser consumes; returns non-zero when the DB
+# cannot be read at all (no docker, no container, query failure).
+read_deployments_db() {
+  command -v docker >/dev/null 2>&1 || return 1
+  local raw
+  raw=$(docker exec "$COOLIFY_DB_CONTAINER" psql -U "$COOLIFY_DB_USER" -d "$COOLIFY_DB_NAME" -At -F '|' -c "
+    SELECT q.deployment_uuid, q.status, a.uuid, a.name,
+           to_char(q.created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS'),
+           CASE WHEN q.force_rebuild THEN 't' ELSE 'f' END
+      FROM application_deployment_queues q
+      JOIN applications a ON a.id = q.application_id
+     WHERE q.status IN ('queued', 'in_progress')
+        OR q.created_at >= NOW() - INTERVAL '7 days'
+     ORDER BY q.created_at DESC
+     LIMIT 200" 2>/dev/null) || return 1
+  printf '%s' "$raw" | python3 -c '
+import json,sys
+rows=[]
+for line in sys.stdin:
+    line=line.rstrip("\n")
+    if not line:
+        continue
+    parts=line.split("|")
+    if len(parts)!=6:
+        continue
+    rows.append({
+        "deployment_uuid": parts[0],
+        "status": parts[1],
+        "application_uuid": parts[2],
+        "application_name": parts[3],
+        "created_at": parts[4],
+        "force_rebuild": parts[5]=="t",
+    })
+print(json.dumps(rows))
+'
+}
+
+# Resolve the deployment list across both sources.  Sets DEPLOYS_JSON and
+# DEPLOYS_SOURCE.  Returns 1 only when the guard is BLIND: the API answered
+# with zero rows (or an unparseable/unrecognised payload) AND the database
+# fallback could not be read — exactly the OPS-996 silent no-op signature,
+# which must fail loudly instead of exiting 0.
+DEPLOYS_JSON=""
+DEPLOYS_SOURCE=""
+resolve_deployments() {
+  local api_json="" api_count=-1 db_json="" db_count=-1
+  if api_json=$(read_deployments_api); then
+    api_count=$(printf '%s' "$api_json" | count_deployments)
+  fi
+  if [[ "$api_count" -gt 0 ]]; then
+    DEPLOYS_JSON="$api_json"; DEPLOYS_SOURCE="api"
+    return 0
+  fi
+  # API saw nothing (or nothing parseable): cross-check the database.
+  if db_json=$(read_deployments_db); then
+    db_count=$(printf '%s' "$db_json" | count_deployments)
+    if [[ "$db_count" -gt 0 ]]; then
+      log "api reported ${api_count} deployment row(s); using database fallback (${db_count} rows) — the API list is not trustworthy on this Coolify version"
+      DEPLOYS_JSON="$db_json"; DEPLOYS_SOURCE="db"
+      return 0
+    fi
+    if [[ "$db_count" -eq 0 ]]; then
+      # Both sources agree there are no deployments: genuinely idle, and the
+      # DB read proves the guard CAN see the queue when rows exist.
+      DEPLOYS_JSON="[]"; DEPLOYS_SOURCE="db-verified-empty"
+      return 0
+    fi
+  fi
+  if [[ "$ALLOW_EMPTY_DEPLOY_SOURCE" == "1" && "$api_count" -eq 0 ]]; then
+    log "warn: api reported 0 deployments and the database fallback is unavailable; ALLOW_EMPTY_DEPLOY_SOURCE=1 set, proceeding blind"
+    DEPLOYS_JSON="[]"; DEPLOYS_SOURCE="api-empty-allowed"
+    return 0
+  fi
+  return 1
+}
+
+# --self-test: probe both sources and report whether the guard can engage.
+if [[ "${2:-}" == "--self-test" ]]; then
+  st_api_count=-1 st_db_count=-1
+  if st_json=$(read_deployments_api); then
+    st_api_count=$(printf '%s' "$st_json" | count_deployments)
+  fi
+  if st_db_json=$(read_deployments_db); then
+    st_db_count=$(printf '%s' "$st_db_json" | count_deployments)
+  fi
+  echo "self-test: api rows=${st_api_count} db rows=${st_db_count}"
+  if [[ "$st_api_count" -gt 0 || "$st_db_count" -ge 0 ]]; then
+    echo "self-test: PASS — a deployment source can engage"
+    exit 0
+  fi
+  echo "self-test: FAIL — no deployment source can see the queue (OPS-996 blindness)"
+  exit 1
+fi
+
+if ! resolve_deployments; then
+  log "DEPLOY SOURCE BLIND: api returned no usable deployments and the database fallback (${COOLIFY_DB_CONTAINER}) could not be read — guard cannot engage (OPS-996)"
+  notify "Deploy guard is BLIND: the Coolify API lists no deployments and the database fallback is unreadable. Overlap protection is OFF."
+  exit 1
+fi
+# Heartbeat: a run that read a source stamps last_ok, so a guard that stops
+# engaging is visible from the state dir instead of silently passing.
+now > "$STATE_DIR/last_ok"
+printf '%s\n' "$DEPLOYS_SOURCE" > "$STATE_DIR/last_source"
 
 read -r RUNNING QUEUED_UUIDS QUEUED_FORCE <<<"$(printf '%s' "$DEPLOYS_JSON" \
   | APP_UUID="$APP_UUID" APP_NAME="$APP_NAME" python3 -c '
@@ -252,8 +403,12 @@ elif isinstance(d, dict):
         rows = list(inner.values())
     elif d and all(str(k).isdigit() for k in d.keys()):
         rows = list(d.values())
-    else:
+    elif not d:
         rows = []
+    else:
+        # OPS-996: an unrecognised shape used to collapse to [], which the
+        # guard read as "no deployments" and exited 0 on.  Fail loudly.
+        print("ERR - 0"); raise SystemExit
 else:
     rows = []
 if not isinstance(rows, list):
@@ -319,7 +474,10 @@ if [[ "$QUEUED_UUIDS" != "-" && -n "$QUEUED_UUIDS" ]]; then
   fi
 fi
 
-[[ -f "$PENDING_FILE" ]] || exit 0
+if [[ ! -f "$PENDING_FILE" ]]; then
+  log "no pending deploy for ${APP_KEY}; guard idle (source=${DEPLOYS_SOURCE})"
+  exit 0
+fi
 
 if [[ "$RUNNING_NOW" -eq 1 ]]; then
   log "main is ahead; holding trigger until the in-flight build finishes"
