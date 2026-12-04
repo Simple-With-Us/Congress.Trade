@@ -96,7 +96,8 @@ describe('LEGALCOMPLIANCE-02: Privacy Policy discloses Apple, Sentry, and LLM ex
 
   it('lists Sentry and the OpenRouter/Mistral/LlamaParse extraction pipeline', () => {
     expect(PRIVACY_HTML).toContain('Sentry (Functional Software, Inc.)');
-    expect(PRIVACY_HTML).toContain('OpenRouter, Mistral, and LlamaParse');
+    expect(PRIVACY_HTML).toContain('OpenRouter, OpenAI, Anthropic, xAI, Mistral, and LlamaParse');
+    expect(PRIVACY_HTML).toContain('Usage Monitor (usage.jays.services, operated by us)');
   });
 
   it('discloses webhook destination URLs and the Cloudflare Web Analytics beacon', () => {

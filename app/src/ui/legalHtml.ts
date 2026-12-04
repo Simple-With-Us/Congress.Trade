@@ -323,7 +323,8 @@ export const PRIVACY_HTML = shell(
 <li><strong>Resend</strong> — delivery of transactional emails (e.g., magic sign-in links).</li>
 <li><strong>Financial Modeling Prep</strong> — market-data enrichment (we send ticker symbols, <em>not</em> your personal information).</li>
 <li><strong>Sentry (Functional Software, Inc.)</strong> — error and performance monitoring; reports may include IP address and request metadata for the request that triggered the error.</li>
-<li><strong>OpenRouter, Mistral, and LlamaParse</strong> — large-language-model and OCR providers we use to extract structured data from public filing PDFs (House/Senate/Executive Branch disclosure documents); we send filing-document content and images to these providers, <em>not</em> your account or personal information.</li>
+<li><strong>OpenRouter, OpenAI, Anthropic, xAI, Mistral, and LlamaParse</strong> — large-language-model and OCR providers we use to extract structured data from public filing PDFs (House/Senate/Executive Branch disclosure documents); we send filing-document content and images to these providers, <em>not</em> your account or personal information.</li>
+<li><strong>Usage Monitor (usage.jays.services, operated by us)</strong> — we report counts of our own third-party API usage (provider, operation, model, status, and latency) for cost monitoring; these reports contain no account or personal information.</li>
 </ul>
 <p>We may also disclose information to comply with law, respond to lawful requests, or protect our rights, users, and the public.</p>
 
