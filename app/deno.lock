@@ -1,7 +1,6 @@
 {
   "version": "5",
   "specifiers": {
-    "npm:@aws-sdk/client-s3@3.1171.0": "3.1171.0",
     "npm:@aws-sdk/client-s3@3.1179.0": "3.1179.0",
     "npm:@cloudflare/workers-types@5": "5.20261129.1",
     "npm:@eslint/js@^10.0.1": "10.0.1_eslint@10.13.0",
@@ -10,10 +9,10 @@
     "npm:@libsql/client@0.18": "0.18.0",
     "npm:@sentry/cli@^3.8.0": "3.8.2",
     "npm:@sentry/deno@^11.4.0": "11.10.0",
-    "npm:@types/node@26.6.6": "26.6.6",
-    "npm:@typescript-eslint/eslint-plugin@^8.71.0": "8.72.1_@typescript-eslint+parser@8.72.1_eslint@10.13.0_typescript@6.0.3",
+    "npm:@types/node@26.6.11": "26.6.11",
+    "npm:@typescript-eslint/eslint-plugin@^8.71.0": "8.72.1_@typescript-eslint+parser@8.72.1__eslint@10.13.0__typescript@6.0.3_eslint@10.13.0_typescript@6.0.3",
     "npm:@typescript-eslint/parser@^8.71.0": "8.72.1_eslint@10.13.0_typescript@6.0.3",
-    "npm:@vitest/coverage-v8@^5.0.3": "5.0.5_vitest@5.0.5_@types+node@26.6.6_esbuild@0.28.2_jsdom@31.0.0",
+    "npm:@vitest/coverage-v8@^5.0.3": "5.0.5_vitest@5.0.5_@types+node@26.6.11",
     "npm:esbuild@0.28.2": "0.28.2",
     "npm:eslint@^10.12.0": "10.13.0",
     "npm:fflate@~0.8.3": "0.8.3",
@@ -25,8 +24,8 @@
     "npm:pdf-lib@^1.17.1": "1.17.1",
     "npm:typescript@6": "6.0.3",
     "npm:unpdf@2": "2.0.0",
-    "npm:vite@^8.3.2": "8.3.5_@types+node@26.6.6_esbuild@0.28.2",
-    "npm:vitest@^5.0.3": "5.0.5_@types+node@26.6.6_@vitest+coverage-v8@5.0.5_jsdom@31.0.0_vite@8.3.5_esbuild@0.28.2",
+    "npm:vite@^8.3.2": "8.3.5_@types+node@26.6.11_esbuild@0.28.2",
+    "npm:vitest@^5.0.3": "5.0.5_@types+node@26.6.11_@vitest+coverage-v8@5.0.5_jsdom@31.0.0_vite@8.3.5__@types+node@26.6.11__esbuild@0.28.2",
     "npm:zod@^4.6.5": "4.6.7"
   },
   "npm": {
@@ -36,22 +35,6 @@
         "@aws-sdk/core",
         "@aws-sdk/types",
         "@smithy/core",
-        "@smithy/types",
-        "tslib@2.9.1"
-      ]
-    },
-    "@aws-sdk/client-s3@3.1171.0": {
-      "integrity": "sha512-EIWM2ZuLBYqwM1W1PkNIWrQzFy6Y7WBwVpEDpnCrMtcQyIN3VOXbf0uy+0xG2dbv+PcvxIlEK8A1ohdbyMV72w==",
-      "dependencies": [
-        "@aws-sdk/checksums",
-        "@aws-sdk/core",
-        "@aws-sdk/credential-provider-node",
-        "@aws-sdk/middleware-sdk-s3",
-        "@aws-sdk/signature-v4-multi-region",
-        "@aws-sdk/types",
-        "@smithy/core",
-        "@smithy/fetch-http-handler",
-        "@smithy/node-http-handler",
         "@smithy/types",
         "tslib@2.9.1"
       ]
@@ -895,8 +878,8 @@
     "@types/json-schema@7.0.15": {
       "integrity": "sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA=="
     },
-    "@types/node@26.6.6": {
-      "integrity": "sha512-MzQj+8Kx3XI40OmUAE6Qoh58ZMNstNNMwn2nfd3qWsfe7nDNSqJNzes4njhz6AHwrSHOffSLwXU6yb474Q4aog==",
+    "@types/node@26.6.11": {
+      "integrity": "sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==",
       "dependencies": [
         "undici-types"
       ]
@@ -910,7 +893,7 @@
         "@types/node"
       ]
     },
-    "@typescript-eslint/eslint-plugin@8.72.1_@typescript-eslint+parser@8.72.1_eslint@10.13.0_typescript@6.0.3": {
+    "@typescript-eslint/eslint-plugin@8.72.1_@typescript-eslint+parser@8.72.1__eslint@10.13.0__typescript@6.0.3_eslint@10.13.0_typescript@6.0.3": {
       "integrity": "sha512-5CokTWXpmbylfFabsbvHC0CAw3XLaGnoa+nFJX5FR592h/LoZsENUE6p/rg5xvkKrFEXz6pYmgI29AgXc2N3BQ==",
       "dependencies": [
         "@eslint-community/regexpp",
@@ -1008,7 +991,7 @@
         "eslint-visitor-keys@5.0.1"
       ]
     },
-    "@vitest/coverage-v8@5.0.5_vitest@5.0.5_@types+node@26.6.6_esbuild@0.28.2_jsdom@31.0.0": {
+    "@vitest/coverage-v8@5.0.5_vitest@5.0.5_@types+node@26.6.11": {
       "integrity": "sha512-4KpkGdIrSqBihx/JyP/e+S+IKB98etg1XDQiLAxksLfcShnwi1VReGeOT9NI43hLHbknosKp/1CCLn9Zgcs8mg==",
       "dependencies": [
         "@bcoe/v8-coverage",
@@ -1031,7 +1014,7 @@
         "@vitest/istanbul-lib-coverage"
       ]
     },
-    "@vitest/mocker@5.0.5_vite@8.3.5_@types+node@26.6.6_esbuild@0.28.2": {
+    "@vitest/mocker@5.0.5_vite@8.3.5__@types+node@26.6.11__esbuild@0.28.2_@types+node@26.6.11": {
       "integrity": "sha512-xLL3lkDegJZw+MGoGaCCsFayDZthGgpAtr3Vziyfc4p7xH89K7KRPcRBBh/kEYm0Aqkt5DtTmkYpBtRV/FrHZg==",
       "dependencies": [
         "@jridgewell/trace-mapping",
@@ -1993,7 +1976,7 @@
         "punycode"
       ]
     },
-    "vite@8.3.5_@types+node@26.6.6_esbuild@0.28.2": {
+    "vite@8.3.5_@types+node@26.6.11_esbuild@0.28.2": {
       "integrity": "sha512-z1YpjieJ9g0ebTmQpLBv/oq9E3F9EIlOe+7LahW8SrE3LTiG3udBRUXQOlYXP9b+IC2q2phHeVxj9xGlw34OEQ==",
       "dependencies": [
         "@types/node",
@@ -2013,7 +1996,7 @@
       ],
       "bin": true
     },
-    "vitest@5.0.5_@types+node@26.6.6_@vitest+coverage-v8@5.0.5_jsdom@31.0.0_vite@8.3.5_esbuild@0.28.2": {
+    "vitest@5.0.5_@types+node@26.6.11_@vitest+coverage-v8@5.0.5_jsdom@31.0.0_vite@8.3.5__@types+node@26.6.11__esbuild@0.28.2": {
       "integrity": "sha512-cPODOMF8YnkiiYtDdHo6n4wWmBrOBBbOIYH2d33M4l3CdNn72h+qMmO6uXffUN6A5AZFXNND/d+krS9mgkXRfg==",
       "dependencies": [
         "@types/chai",
@@ -2112,14 +2095,14 @@
     ],
     "packageJson": {
       "dependencies": [
-        "npm:@aws-sdk/client-s3@3.1171.0",
+        "npm:@aws-sdk/client-s3@3.1179.0",
         "npm:@eslint/js@^10.0.1",
         "npm:@fontsource/zilla-slab@^5.3.0",
         "npm:@google/genai@3",
         "npm:@libsql/client@0.18",
         "npm:@sentry/cli@^3.8.0",
         "npm:@sentry/deno@^11.4.0",
-        "npm:@types/node@26.6.6",
+        "npm:@types/node@26.6.11",
         "npm:@typescript-eslint/eslint-plugin@^8.71.0",
         "npm:@typescript-eslint/parser@^8.71.0",
         "npm:@vitest/coverage-v8@^5.0.3",
