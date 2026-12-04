@@ -527,6 +527,10 @@ final class CongressTradeStore: ObservableObject {
         guard canGoToPreviousPage else { return }
         await applyingFilterChange {
             currentPage -= 1
+            // Clamp to the last available page when the current response confirms its total.
+            if let reportedTotal = feed?.total, reportedTotal > 0 {
+                currentPage = min(currentPage, totalPages - 1)
+            }
             await refresh()
         }
     }
@@ -606,6 +610,22 @@ final class CongressTradeStore: ObservableObject {
         }
         await applyingFilterChange {
             searchTerm = next
+            currentPage = 0
+            await refresh()
+        }
+    }
+
+    /// Clear the search field and any filters applied by a detail-page handoff
+    /// in one transition so the feed never requests an intermediate filter set.
+    func clearTradeSearch() async {
+        guard searchTerm != nil || !politicianFilter.isEmpty || !assetFilter.isEmpty else {
+            clearFilterIntents()
+            return
+        }
+        await applyingFilterChange {
+            searchTerm = nil
+            politicianFilter = ""
+            assetFilter = ""
             currentPage = 0
             await refresh()
         }
@@ -1071,9 +1091,7 @@ final class CongressTradeStore: ObservableObject {
         )
         let existing = try context.fetch(upsertDescriptor)
         let byID = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var seen = Set<String>()
         for item in response.items {
-            seen.insert(item.id)
             if let cached = byID[item.id] {
                 cached.apply(item)
             } else {

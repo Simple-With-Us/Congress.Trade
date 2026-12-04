@@ -709,6 +709,10 @@ export function twinCandidateLimit(limit: number, offset: number): number {
 export const FREE_WINDOW_DAYS = 30;
 export const FREE_TX_LIMIT = 50;
 
+const TX_FROM = 'FROM transactions t ';
+const TX_JOIN_FILERS = 'LEFT JOIN filers fl ON fl.bioguide_id = t.filer_id ';
+const TX_JOIN_FILINGS = 'LEFT JOIN filings f ON f.doc_id = t.doc_id ';
+
 /**
  * Shared FROM/JOIN clause for the transactions feed. Chamber + politician name are
  * resolved primarily through the `filers` table (joined on bioguide_id), which
@@ -718,21 +722,11 @@ export const FREE_TX_LIMIT = 50;
  * (which DO have a filing) still resolve when the filer meta is missing.
  */
 const TX_FROM_JOINS =
-  'FROM transactions t ' +
-  'LEFT JOIN filers fl ON fl.bioguide_id = t.filer_id ' +
-  'LEFT JOIN filings f ON f.doc_id = t.doc_id ' +
+  TX_FROM + TX_JOIN_FILERS + TX_JOIN_FILINGS +
   'LEFT JOIN securities_ref sr ON sr.ticker = t.ticker ';
 
-/**
- * Joins-lite FROM for the COUNT companions. No WHERE clause ever references
- * `securities_ref` (see buildTxFilters), so joining it into count/today
- * aggregates is a pure waste of Turso rows read on every non-incremental poll.
- * Filers/filings stay: member/chamber/filedSince filters resolve through them.
- */
-const TX_FROM_JOINS_LITE =
-  'FROM transactions t ' +
-  'LEFT JOIN filers fl ON fl.bioguide_id = t.filer_id ' +
-  'LEFT JOIN filings f ON f.doc_id = t.doc_id ';
+/** The imported-today aggregate reads the filing join for its timestamp. */
+const TX_FROM_JOINS_LITE = TX_FROM + TX_JOIN_FILERS + TX_JOIN_FILINGS;
 
 /** Cross-referenced asset fields (securities_ref) carried on each feed row. */
 const REF_SELECT =
@@ -1170,10 +1164,15 @@ export function buildTransactionsCountQuery(
   p: TxQueryParams,
 ): { sql: string; params: Array<string | number> } {
   const { where, params } = buildTxFilters(p, false, { twinDedupe: false });
+  // Both joins target primary keys and cannot affect the count unless a
+  // filter references them. Inspect the SQL fragments, which use placeholders for values.
+  const filters = where.join(' AND ');
   const sql =
     'SELECT COUNT(*) AS total ' +
-    TX_FROM_JOINS_LITE +
-    (where.length ? `WHERE ${where.join(' AND ')}` : '');
+    TX_FROM +
+    (/\bfl\./.test(filters) ? TX_JOIN_FILERS : '') +
+    (/\bf\./.test(filters) ? TX_JOIN_FILINGS : '') +
+    `WHERE ${filters}`;
   return { sql, params };
 }
 

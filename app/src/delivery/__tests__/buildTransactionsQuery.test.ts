@@ -467,10 +467,38 @@ describe('buildTransactionsCountQuery', () => {
     expect(q.params).toEqual(['2026-03-24', '2026-06-22']);
   });
 
-  it('uses the joins-lite FROM (no securities_ref join no filter ever reads)', () => {
+  it.each([
+    { label: 'default', filters: {}, filers: false, filings: false },
+    {
+      label: 'ticker and trade date',
+      filters: { ticker: 'aapl', txDateMin: '2026-03-24' },
+      filers: false,
+      filings: false,
+    },
+    { label: 'member name', filters: { memberName: 'f.filed_date' }, filers: true, filings: false },
+    { label: 'party', filters: { partyBuckets: ['D' as const] }, filers: true, filings: false },
+    {
+      label: 'filing date',
+      filters: { filedSince: '2026-03-24' },
+      filers: false,
+      filings: true,
+    },
+    { label: 'chamber', filters: { chamber: 'house' as const }, filers: true, filings: true },
+    {
+      label: 'multiple chambers',
+      filters: { chambers: ['house' as const, 'senate' as const] },
+      filers: true,
+      filings: true,
+    },
+  ])('includes only required count joins for $label', ({ filters, filers, filings }) => {
+    const { sql } = buildTransactionsCountQuery(filters);
+    expect(sql.includes('LEFT JOIN filers fl ON fl.bioguide_id = t.filer_id')).toBe(filers);
+    expect(sql.includes('LEFT JOIN filings f ON f.doc_id = t.doc_id')).toBe(filings);
+  });
+
+  it('omits the securities reference join even when both metadata joins are needed', () => {
     const q = buildTransactionsCountQuery({ ticker: 'aapl', chamber: 'house', memberName: 'Pelo' });
     expect(q.sql).not.toContain('securities_ref');
-    // Filers/filings stay: chamber + memberName filters resolve through them.
     expect(q.sql).toContain('LEFT JOIN filers fl ON fl.bioguide_id = t.filer_id');
     expect(q.sql).toContain('LEFT JOIN filings f ON f.doc_id = t.doc_id');
   });
