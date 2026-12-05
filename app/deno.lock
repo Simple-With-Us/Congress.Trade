@@ -1,7 +1,7 @@
 {
   "version": "5",
   "specifiers": {
-    "npm:@aws-sdk/client-s3@3.1171.0": "3.1171.0",
+    "npm:@aws-sdk/client-s3@3.1179.0": "3.1179.0",
     "npm:@cloudflare/workers-types@5": "5.20261129.1",
     "npm:@eslint/js@^10.0.1": "10.0.1_eslint@10.13.0",
     "npm:@fontsource/zilla-slab@^5.3.0": "5.3.0",
@@ -9,10 +9,10 @@
     "npm:@libsql/client@0.18": "0.18.0",
     "npm:@sentry/cli@^3.8.0": "3.8.2",
     "npm:@sentry/deno@^11.4.0": "11.10.0",
-    "npm:@types/node@26.6.6": "26.6.6",
+    "npm:@types/node@26.6.11": "26.6.11",
     "npm:@typescript-eslint/eslint-plugin@^8.71.0": "8.72.1_@typescript-eslint+parser@8.72.1__eslint@10.13.0__typescript@6.0.3_eslint@10.13.0_typescript@6.0.3",
     "npm:@typescript-eslint/parser@^8.71.0": "8.72.1_eslint@10.13.0_typescript@6.0.3",
-    "npm:@vitest/coverage-v8@^5.0.3": "5.0.5_vitest@5.0.5_@types+node@26.6.6_esbuild@0.28.2_jsdom@31.0.0",
+    "npm:@vitest/coverage-v8@^5.0.3": "5.0.5_vitest@5.0.5_@types+node@26.6.11",
     "npm:esbuild@0.28.2": "0.28.2",
     "npm:eslint@^10.12.0": "10.13.0",
     "npm:fflate@~0.8.3": "0.8.3",
@@ -24,13 +24,13 @@
     "npm:pdf-lib@^1.17.1": "1.17.1",
     "npm:typescript@6": "6.0.3",
     "npm:unpdf@2": "2.0.0",
-    "npm:vite@^8.3.2": "8.3.5_@types+node@26.6.6_esbuild@0.28.2",
-    "npm:vitest@^5.0.3": "5.0.5_@types+node@26.6.6_@vitest+coverage-v8@5.0.5_jsdom@31.0.0_vite@8.3.5__@types+node@26.6.6__esbuild@0.28.2_esbuild@0.28.2",
+    "npm:vite@^8.3.2": "8.3.5_@types+node@26.6.11_esbuild@0.28.2",
+    "npm:vitest@^5.0.3": "5.0.5_@types+node@26.6.11_@vitest+coverage-v8@5.0.5_jsdom@31.0.0_vite@8.3.5__@types+node@26.6.11__esbuild@0.28.2",
     "npm:zod@^4.6.5": "4.6.7"
   },
   "npm": {
-    "@aws-sdk/checksums@3.1002.5": {
-      "integrity": "sha512-OHlfkNzDFjYnwNPABhwAkDTUi0HPjfsKUHJDR0bSMORpCXNzRpInPCNCIT08xKDhjaPlcLJ+2Av+Sk7hHnuC8A==",
+    "@aws-sdk/checksums@3.1002.7": {
+      "integrity": "sha512-J2L1/AdkQOyAEt440r+U4vdh3UcyDk+ybwGd0hWLTNCbS+t2TykGcp3/tNK2H8zHjIzsrsF2B/5YiGCt5tl5yA==",
       "dependencies": [
         "@aws-sdk/core",
         "@aws-sdk/types",
@@ -39,8 +39,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/client-s3@3.1171.0": {
-      "integrity": "sha512-EIWM2ZuLBYqwM1W1PkNIWrQzFy6Y7WBwVpEDpnCrMtcQyIN3VOXbf0uy+0xG2dbv+PcvxIlEK8A1ohdbyMV72w==",
+    "@aws-sdk/client-s3@3.1179.0": {
+      "integrity": "sha512-xuau+xfDwAuMntQh26IZSf+L2hcgYeuSMRKACCENR3GNGSx+/dyy7AA/7N3lxNgu646XroAXt5hxyPGqTrjelw==",
       "dependencies": [
         "@aws-sdk/checksums",
         "@aws-sdk/core",
@@ -55,8 +55,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/core@3.981.0": {
-      "integrity": "sha512-Mnu7gaDrC5UCdyH8uLxLfB2eWbjE/HbjKX1U1J2VQxG3TTATUDObW2wU3I8iH3e9YH5NN2CY6w1mlAIe2XJ3jg==",
+    "@aws-sdk/core@3.981.2": {
+      "integrity": "sha512-N3XKZdfa+Dcm7Kl8NJnaaHLx860Ts3QYHOraj/wuKOYHqqCApQBIKwzSxrpwZdwrqfbPt7BvJdYVhVMPpsRoGA==",
       "dependencies": [
         "@aws-sdk/types",
         "@aws-sdk/xml-builder",
@@ -68,8 +68,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/credential-provider-env@3.972.84": {
-      "integrity": "sha512-akZJetiMVeLRHsKzYh3LamDCo74ZUCeo0XoyRKMEMZT5qP7ReM6LhpioBCyuqKP5Vav5gEOeCmaQV0VVQr1Meg==",
+    "@aws-sdk/credential-provider-env@3.972.86": {
+      "integrity": "sha512-ZFIkIzLAiOLOakfrzUuOz938+AF+q4nc/MYINYwFlgBbl8CsI8ofJ8Ueh0/Pp7hXMJfpq10eJdnQ7aaE6kfikQ==",
       "dependencies": [
         "@aws-sdk/core",
         "@aws-sdk/types",
@@ -78,8 +78,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/credential-provider-http@3.972.86": {
-      "integrity": "sha512-U4mHaDRPWAn63yhl7FXIzbppNmW1F+4dSLeuiUpej2v3Xb6rGwvayEJ8SdlrdMV+/mZtd+GStTEP2HqurEzXtw==",
+    "@aws-sdk/credential-provider-http@3.972.89": {
+      "integrity": "sha512-vxYNKrLdpHz7PF6grBBAC9QIC5bK7sP7/SFdx0PewJwbQbjpjiR/JuNDzXQQr+ix9Pb5ABRm6HcO68Vu401JuQ==",
       "dependencies": [
         "@aws-sdk/core",
         "@aws-sdk/types",
@@ -90,8 +90,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/credential-provider-ini@3.973.30": {
-      "integrity": "sha512-r6r6499GWoGN943NA5YEhBEQ6TEOGTf7tTOBhHd/zw0UbNvSzd1/zPCNcDkPmRarA+e24X7KgxutqxjoWcskBg==",
+    "@aws-sdk/credential-provider-ini@3.973.33": {
+      "integrity": "sha512-5h3d9kIhkUBWgzOMcmDSpnPxOKVWivwrdJe2K4E7D7n5sSJsYuBFkK6D5m2/KBnPpfcqYc/HIYfeRpQDFGVnOg==",
       "dependencies": [
         "@aws-sdk/core",
         "@aws-sdk/credential-provider-env",
@@ -108,8 +108,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/credential-provider-login@3.972.92": {
-      "integrity": "sha512-96bcp9Pe/Xd60OEwncZ+kAQTQSu+fJnpUGz1qE6ghF5jnETmrk8XMU86mIP3lolvnCgR61XbZ+Ht6hdBjiQOmQ==",
+    "@aws-sdk/credential-provider-login@3.972.94": {
+      "integrity": "sha512-sSq1PxdXT1kqR11/dRvE5AC2dEWMbYJCXzRU03Ulu4stu6vv08zju8uUNhVdqiIX+OrMIcEHHT1maLrUZDBGDA==",
       "dependencies": [
         "@aws-sdk/core",
         "@aws-sdk/nested-clients",
@@ -119,8 +119,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/credential-provider-node@3.972.97": {
-      "integrity": "sha512-E4a0IXXJVsIdo/K9roX4JAEfI0JJr7KTPymkbKgETRDqEcLygE4ZlLTe24+7Qkh8Dl5YpnPd+Tt0DOPJDFXIwA==",
+    "@aws-sdk/credential-provider-node@3.972.100": {
+      "integrity": "sha512-7VCE4tJSre4xuC1M77AleZv0MPwQh/KfvozgYEbfqKAbfMhUYATRv011NZgqVn4Mf+4NeVZJ0NC3Ci8OagwHrg==",
       "dependencies": [
         "@aws-sdk/credential-provider-env",
         "@aws-sdk/credential-provider-http",
@@ -135,8 +135,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/credential-provider-process@3.972.84": {
-      "integrity": "sha512-199C6OpNejd0nq9GFAkEFIKids1FL0R6LJtL9c1OTiDOXki7S1OduuPxW4+hE0LwndcYJ7YHOuYTlqScfpCocA==",
+    "@aws-sdk/credential-provider-process@3.972.86": {
+      "integrity": "sha512-9x/+gtSDNxMQrRXgwIdwdNCVGxzUZtTZArjEeLfsn9xDvyXdsgs4my1g7JN5wKxT61ZLx4bKPREaDXnO8j7gkg==",
       "dependencies": [
         "@aws-sdk/core",
         "@aws-sdk/types",
@@ -145,8 +145,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/credential-provider-sso@3.973.28": {
-      "integrity": "sha512-bGg7wH8wVDJQIcJggO9lg1ZYbG7l+PbLwHuM3Bi/e1TlCZhU712JS1W3tdRpyptdJD1UGyhBNGO/YrhrQCHKbg==",
+    "@aws-sdk/credential-provider-sso@3.973.30": {
+      "integrity": "sha512-sMvwUIaKQEeprbMT5LXrI6nhM1IUEBDRpJAydEkAMrI7brrsRl7pxnOAJ6nweg/Hn5pJOVS7JgieJIv6CvJ7Sw==",
       "dependencies": [
         "@aws-sdk/core",
         "@aws-sdk/nested-clients",
@@ -157,8 +157,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/credential-provider-web-identity@3.972.90": {
-      "integrity": "sha512-duLeE3xlf0viHeH+1RM4z5duR3b32BCZTWVMu+MbxFPjQBxy7hmIGEqt5hekuFPRuXoyhMovjNl+PNNsb5oiGQ==",
+    "@aws-sdk/credential-provider-web-identity@3.972.92": {
+      "integrity": "sha512-AKaUwpy1wPN3B/byFWuvL6v+Qk8Gm840InZJw/bA1A+ciCL3zkzBUyEgxdeghJPEe79VKLs6BvbME74MQa3YKg==",
       "dependencies": [
         "@aws-sdk/core",
         "@aws-sdk/nested-clients",
@@ -168,8 +168,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/middleware-sdk-s3@3.972.89": {
-      "integrity": "sha512-Lem2/ZT1eOicVATBukPRPm2S4JAmrTEkP3/dnJE9iTeyqIKqsJF2j04f5L0o+rrZIrwR13swiQMdzcE5jXRzNA==",
+    "@aws-sdk/middleware-sdk-s3@3.972.92": {
+      "integrity": "sha512-HNN7mJUSPXxXpbyPwp3wx0dtIJSbUF3iHuoHVNHObMCN2/txIpg9JsJ/V2vroPGXSSqNImEaZkDfGJFqffSX6g==",
       "dependencies": [
         "@aws-sdk/core",
         "@aws-sdk/signature-v4-multi-region",
@@ -179,8 +179,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/nested-clients@3.998.3": {
-      "integrity": "sha512-acHTTzMB13CU6dU4sxABYExMI3PQM2zStWH2MiUwJp/7QKTrLg2f7mbzSXoegW2kYOk2tdqQYagsZrWB8Xv7eA==",
+    "@aws-sdk/nested-clients@3.998.5": {
+      "integrity": "sha512-9w5mkwVLOuGqlJkPR1uhod6ZP+TOtaxrKtvK2pY9G/+FEx0e8wYRLIDeg30dYQjFDx27jHGSzEA+OaMqxeyTPg==",
       "dependencies": [
         "@aws-sdk/core",
         "@aws-sdk/signature-v4-multi-region",
@@ -201,8 +201,8 @@
         "tslib@2.9.1"
       ]
     },
-    "@aws-sdk/token-providers@3.1166.0": {
-      "integrity": "sha512-ngJ8mxXqtQ9mnp7QV6TWKJCxkpjVfPWxKQSc2FYhCyCfOVFIGdFv7P+/RqVffFrJAorwBPpktnv32gNlcEgF4g==",
+    "@aws-sdk/token-providers@3.1177.0": {
+      "integrity": "sha512-KFQ/2YqE7OIGNu05hys6y9ZUyoNxxLJVHM7NCvjfyjV0Mki0u0Euwjduj5M/HMurdbZJfBV0NjMNQQkGlJEQqg==",
       "dependencies": [
         "@aws-sdk/core",
         "@aws-sdk/nested-clients",
@@ -776,6 +776,7 @@
         "@sentry/cli-win32-i686",
         "@sentry/cli-win32-x64"
       ],
+      "deprecated": true,
       "scripts": true,
       "bin": true
     },
@@ -813,8 +814,8 @@
         "@sentry/core"
       ]
     },
-    "@smithy/core@3.40.0": {
-      "integrity": "sha512-DssGno52pzZ5m6RlDtyKuBIpZNPg9pqgs0CnNDKz9IatxCsmvNmJNn5Zn6rf77MthZo9wf89OvZFhTY/RwxhxQ==",
+    "@smithy/core@3.41.1": {
+      "integrity": "sha512-24LyiHSY0R/MLcbTylurWXU6Uy4lzI6KJgsdzxkNnjT9/OLWc2zGPb/3k5AM1f0vcgCGrExanUG339t+TBiIrA==",
       "dependencies": [
         "@smithy/types",
         "tslib@2.9.1"
@@ -877,8 +878,8 @@
     "@types/json-schema@7.0.15": {
       "integrity": "sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA=="
     },
-    "@types/node@26.6.6": {
-      "integrity": "sha512-MzQj+8Kx3XI40OmUAE6Qoh58ZMNstNNMwn2nfd3qWsfe7nDNSqJNzes4njhz6AHwrSHOffSLwXU6yb474Q4aog==",
+    "@types/node@26.6.11": {
+      "integrity": "sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==",
       "dependencies": [
         "undici-types"
       ]
@@ -990,7 +991,7 @@
         "eslint-visitor-keys@5.0.1"
       ]
     },
-    "@vitest/coverage-v8@5.0.5_vitest@5.0.5_@types+node@26.6.6_esbuild@0.28.2_jsdom@31.0.0": {
+    "@vitest/coverage-v8@5.0.5_vitest@5.0.5_@types+node@26.6.11": {
       "integrity": "sha512-4KpkGdIrSqBihx/JyP/e+S+IKB98etg1XDQiLAxksLfcShnwi1VReGeOT9NI43hLHbknosKp/1CCLn9Zgcs8mg==",
       "dependencies": [
         "@bcoe/v8-coverage",
@@ -1013,7 +1014,7 @@
         "@vitest/istanbul-lib-coverage"
       ]
     },
-    "@vitest/mocker@5.0.5_vite@8.3.5__@types+node@26.6.6__esbuild@0.28.2_@types+node@26.6.6_esbuild@0.28.2": {
+    "@vitest/mocker@5.0.5_vite@8.3.5__@types+node@26.6.11__esbuild@0.28.2_@types+node@26.6.11": {
       "integrity": "sha512-xLL3lkDegJZw+MGoGaCCsFayDZthGgpAtr3Vziyfc4p7xH89K7KRPcRBBh/kEYm0Aqkt5DtTmkYpBtRV/FrHZg==",
       "dependencies": [
         "@jridgewell/trace-mapping",
@@ -1975,7 +1976,7 @@
         "punycode"
       ]
     },
-    "vite@8.3.5_@types+node@26.6.6_esbuild@0.28.2": {
+    "vite@8.3.5_@types+node@26.6.11_esbuild@0.28.2": {
       "integrity": "sha512-z1YpjieJ9g0ebTmQpLBv/oq9E3F9EIlOe+7LahW8SrE3LTiG3udBRUXQOlYXP9b+IC2q2phHeVxj9xGlw34OEQ==",
       "dependencies": [
         "@types/node",
@@ -1995,7 +1996,7 @@
       ],
       "bin": true
     },
-    "vitest@5.0.5_@types+node@26.6.6_@vitest+coverage-v8@5.0.5_jsdom@31.0.0_vite@8.3.5__@types+node@26.6.6__esbuild@0.28.2_esbuild@0.28.2": {
+    "vitest@5.0.5_@types+node@26.6.11_@vitest+coverage-v8@5.0.5_jsdom@31.0.0_vite@8.3.5__@types+node@26.6.11__esbuild@0.28.2": {
       "integrity": "sha512-cPODOMF8YnkiiYtDdHo6n4wWmBrOBBbOIYH2d33M4l3CdNn72h+qMmO6uXffUN6A5AZFXNND/d+krS9mgkXRfg==",
       "dependencies": [
         "@types/chai",
@@ -2078,7 +2079,7 @@
   },
   "workspace": {
     "dependencies": [
-      "npm:@aws-sdk/client-s3@3.1171.0",
+      "npm:@aws-sdk/client-s3@3.1179.0",
       "npm:@cloudflare/workers-types@5",
       "npm:@google/genai@3",
       "npm:@libsql/client@0.18",
@@ -2094,14 +2095,14 @@
     ],
     "packageJson": {
       "dependencies": [
-        "npm:@aws-sdk/client-s3@3.1171.0",
+        "npm:@aws-sdk/client-s3@3.1179.0",
         "npm:@eslint/js@^10.0.1",
         "npm:@fontsource/zilla-slab@^5.3.0",
         "npm:@google/genai@3",
         "npm:@libsql/client@0.18",
         "npm:@sentry/cli@^3.8.0",
         "npm:@sentry/deno@^11.4.0",
-        "npm:@types/node@26.6.6",
+        "npm:@types/node@26.6.11",
         "npm:@typescript-eslint/eslint-plugin@^8.71.0",
         "npm:@typescript-eslint/parser@^8.71.0",
         "npm:@vitest/coverage-v8@^5.0.3",
@@ -2120,7 +2121,7 @@
         "npm:zod@^4.6.5"
       ],
       "overrides": {
-        "minimatch": "^11.0.8",
+        "minimatch": "^11.0.10",
         "undici": "^8.12.3",
         "cross-spawn": "^7.1.0",
         "ws": "^8.23.0"
