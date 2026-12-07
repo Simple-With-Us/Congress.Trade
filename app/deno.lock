@@ -8,7 +8,7 @@
     "npm:@google/genai@3": "3.0.0",
     "npm:@libsql/client@0.18": "0.18.0",
     "npm:@sentry/cli@^3.8.0": "3.8.2",
-    "npm:@sentry/deno@^11.4.0": "11.10.0",
+    "npm:@sentry/deno@^11.21.0": "11.23.0",
     "npm:@types/node@26.6.11": "26.6.11",
     "npm:@typescript-eslint/eslint-plugin@^8.71.0": "8.72.1_@typescript-eslint+parser@8.72.1__eslint@10.13.0__typescript@6.0.3_eslint@10.13.0_typescript@6.0.3",
     "npm:@typescript-eslint/parser@^8.71.0": "8.72.1_eslint@10.13.0_typescript@6.0.3",
@@ -593,8 +593,8 @@
     "@neon-rs/load@0.0.4": {
       "integrity": "sha512-kTPhdZyTQxB+2wpiRcFWrDcejc4JI6tkPuS7UZCG4l6Zvc5kU/gGQ/ozvHTh1XR5tS+UlfAfGuPajjzQjCiHCw=="
     },
-    "@opentelemetry/api@1.9.1": {
-      "integrity": "sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q=="
+    "@opentelemetry/api@1.10.0": {
+      "integrity": "sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ=="
     },
     "@oxc-project/types@0.154.0": {
       "integrity": "sha512-KYOUGQFlLWR+s4QMV2Q9ko38TZm7EdO87Qm7rvZLqk/webse/cDjtyxKhg/47l0byCbs/k46LT8qc4PKjAikzA=="
@@ -780,17 +780,17 @@
       "scripts": true,
       "bin": true
     },
-    "@sentry/conventions@0.29.0": {
-      "integrity": "sha512-kYq9/HJ/l6MYP/srIc20dy1W4mWyJfCF0OWFF+RhBGZwyr/wCmtabRFKyw7kqM+DTwZXQOjSTSZUcJhDowcInQ=="
+    "@sentry/conventions@0.37.0": {
+      "integrity": "sha512-5bJK79u1g3ATUn9pbv7v5DrBSBjc30Ae9NkjSj6YhR6PlZO80gHyppXnl7O6hsujwuRHhb9hVWIUA1dlkD1YFQ=="
     },
-    "@sentry/core@11.10.0": {
-      "integrity": "sha512-l/OtTo1v+TQgZtHG2Q5N4IX+gFdAE1tZ27K/P21UCzJglWk54TPEm+d9T2lulPqMK06kZcLwDgRAhE2GO4YS5w==",
+    "@sentry/core@11.23.0": {
+      "integrity": "sha512-P3n6gGJXkTWvymroIVaQjk5O9yMngLONxHT8kn9B2ehgLytgCi1R0wgy2EVVfVnrCSFI9OPkaxX4ZwZYGMrz0w==",
       "dependencies": [
         "@sentry/conventions"
       ]
     },
-    "@sentry/deno@11.10.0": {
-      "integrity": "sha512-dY7gwFSLS9euiKRQXV5n9QSJPXCeNYch5W3Z/53o13Grptc4TJ+6X/ZDGgdfiIf+pH7iAsYOR64bBvVWbPgtCA==",
+    "@sentry/deno@11.23.0": {
+      "integrity": "sha512-AzaWU8qYcTBZOFezMct4z5lcWKkUcZCJ47r6pYgFzSCUX5vslMboykHD+qGihrxsoP9wJscMIT0J1yTIVBsV1g==",
       "dependencies": [
         "@opentelemetry/api",
         "@sentry/conventions",
@@ -799,15 +799,15 @@
         "@sentry/server-utils"
       ]
     },
-    "@sentry/server-runtime-injection@11.10.0": {
-      "integrity": "sha512-1nc+HNPldrPEov16sL5m2cOLVgNJ+FsR7QtaWGOOv8qYFJkSp95lyc2qzLnaG2L72UzSMOv10peGRioAKrrZQQ==",
+    "@sentry/server-runtime-injection@11.23.0": {
+      "integrity": "sha512-O5W0Iz98wXcUfCtT12rKXFVBU2nHEq32zpKLrZOAPPg3L9kU47KEkEdNndHKzcxM+gkBDH6foe0IRcrKpzbw5A==",
       "dependencies": [
         "@sentry/core",
         "@sentry/server-utils"
       ]
     },
-    "@sentry/server-utils@11.10.0": {
-      "integrity": "sha512-m/MVCvPzQJJZZCTFlVPCrTuoncT7SR80+QKg1K7ul25AsL0byABr5KsHCbXVpOYXLVz04Omk+pOOR5Cv2IAlrA==",
+    "@sentry/server-utils@11.23.0": {
+      "integrity": "sha512-rJBw3FyX8BScljHTkBm759XJPLMGVqsUkC2wEgYt3q6e0ps+/6EZ2JOU4NTyQH3ljPV7nMcawcNEJ8VMUmcFuA==",
       "dependencies": [
         "@opentelemetry/api",
         "@sentry/conventions",
@@ -2083,7 +2083,7 @@
       "npm:@cloudflare/workers-types@5",
       "npm:@google/genai@3",
       "npm:@libsql/client@0.18",
-      "npm:@sentry/deno@^11.4.0",
+      "npm:@sentry/deno@^11.21.0",
       "npm:esbuild@0.28.2",
       "npm:fflate@~0.8.3",
       "npm:hono@^4.13.13",
@@ -2101,7 +2101,7 @@
         "npm:@google/genai@3",
         "npm:@libsql/client@0.18",
         "npm:@sentry/cli@^3.8.0",
-        "npm:@sentry/deno@^11.4.0",
+        "npm:@sentry/deno@^11.21.0",
         "npm:@types/node@26.6.11",
         "npm:@typescript-eslint/eslint-plugin@^8.71.0",
         "npm:@typescript-eslint/parser@^8.71.0",
