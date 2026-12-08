@@ -6,12 +6,9 @@
 
 # Congress.Trade
 
-Congress.Trade is a live product at [congress.trade](https://congress.trade)
-that ingests public US STOCK Act trade disclosures (House, Senate, and
-Executive Branch OGE 278-T), extracts and normalizes trades, and serves a
-public dashboard plus REST, webhook, SSE, and APNs delivery.
+Congress.Trade organizes public U.S. government financial disclosures into a searchable web and iPhone experience.  Browse available filings from the House, Senate, and executive branch, compare reported activity, and open the original documents.  Disclosures may be delayed, amended, or report value ranges rather than exact amounts.
 
-**From:** [Simple With Us](https://simplewithus.com/)
+[Open congress.trade](https://congress.trade/) · [iPhone on the App Store](https://apps.apple.com/app/id6798076688) · [Simple With Us](https://simplewithus.com/)
 
 **Deno Deploy and Turso are retired.**  Production is Coolify Docker on
 the production fleet box, Deno inside
@@ -26,6 +23,18 @@ Proof (do not treat leftover Worker packages as the live host):
 `app/wrangler.preview.example.toml`, `@sentry/cloudflare`,
 `@cloudflare/workers-types`.  Do not reintroduce `wrangler deploy` as the
 production path.  See `AGENTS.md` "Current Shape" and `app/DEPLOY.md`.
+
+## Screenshots
+
+[Congress.Trade product page](https://simplewithus.com/congress-trade/) for platform availability and more context.
+
+<img src="https://raw.githubusercontent.com/Simple-With-Us/Simple-With-Us/80606665506490320bd66b50dd3ef053a13632b2/assets/screenshots/congress-trade/app-store-trends-ios.webp" width="250" alt="Congress.Trade Trends screen on iPhone">
+
+Explore trends across publicly disclosed trades.
+
+<img src="https://raw.githubusercontent.com/Simple-With-Us/Simple-With-Us/80606665506490320bd66b50dd3ef053a13632b2/assets/screenshots/congress-trade/app-store-trades-ios.webp" width="250" alt="Congress.Trade Trades feed on iPhone">
+
+Browse reported trades and open the original disclosures.
 
 ## Repository Layout
 
