@@ -143,14 +143,14 @@ describe('providerMissingStubClose', () => {
     expect(stubTxCount?.n).toBe(0);
   });
 
-  it('reclassifies a stub the hourly sweep closed once the official filing persists', async () => {
+  it('rejects a parked open lead as a duplicate once the official filing persists', async () => {
     await seedStubReview(STUB_SENATE_ID);
     const swept = await sweepProviderOnlyReviewStubs(makeEnv());
-    expect(swept.cleared).toBe(1);
+    expect(swept.parked).toBe(1);
     const sweptFiling = await d1.prepare(
       'SELECT ingest_status FROM filings WHERE doc_id = ?',
     ).bind(STUB_SENATE_ID).first<{ ingest_status: string }>();
-    expect(sweptFiling?.ingest_status).toBe('verified_empty');
+    expect(sweptFiling?.ingest_status).not.toBe('verified_empty');
 
     await seedOfficialTx(OFFICIAL_SENATE_ID);
     await seedFiling(OFFICIAL_SENATE_ID, 'persisted', SOURCE_URL);
@@ -318,10 +318,10 @@ describe('providerMissingStubClose', () => {
       return row?.ingest_status;
     }
 
-    it('rejects a swept stub once its official filing persists, without a provider observation', async () => {
+    it('rejects a parked lead once its official filing persists, without a provider observation', async () => {
       await seedStubReview(STUB_SENATE_ID);
-      expect((await sweepProviderOnlyReviewStubs(makeEnv())).cleared).toBe(1);
-      expect(await filingStatus(STUB_SENATE_ID)).toBe('verified_empty');
+      expect((await sweepProviderOnlyReviewStubs(makeEnv())).parked).toBe(1);
+      expect(await filingStatus(STUB_SENATE_ID)).toBe('needs_review');
 
       await seedOfficialTx(OFFICIAL_SENATE_ID);
       await seedFiling(OFFICIAL_SENATE_ID, 'persisted', SOURCE_URL);
@@ -438,15 +438,15 @@ describe('providerMissingStubClose', () => {
       expect((await reviewState(stub))?.resolution_reason).toContain('H-2026-20040002');
     });
 
-    it('keeps the raw key after the provider-only sweep closes a truncated-payload stub', async () => {
+    it('keeps the raw key on a parked truncated-payload lead', async () => {
       const rawKey = 'quiver:9c1e4f07aa';
       const stub = 'provider-missing-quiver-house-quiver-9c1e4f07aa';
       const marker = `provider-only:quiver:${rawKey}`;
       await seedHouseStub(stub, '{"reason":"provider_discovered_missing_official","prov', marker);
 
       // The hourly sweep runs right after the reconcile and closes the stub.
-      expect((await sweepProviderOnlyReviewStubs(makeEnv())).cleared).toBe(1);
-      expect(await filingStatus(stub)).toBe('verified_empty');
+      expect((await sweepProviderOnlyReviewStubs(makeEnv())).parked).toBe(1);
+      expect(await filingStatus(stub)).toBe('needs_review');
       const swept = await d1.prepare('SELECT error FROM filings WHERE doc_id = ?')
         .bind(stub).first<{ error: string | null }>();
       expect(swept?.error).toBe(marker);
@@ -465,7 +465,7 @@ describe('providerMissingStubClose', () => {
       expect(review?.resolution_reason).toContain('H-2026-20040003');
     });
 
-    it('still clears filings.error on sweep when the payload holds the raw key', async () => {
+    it('parks a lead without touching its filing marker; the official match still rejects it', async () => {
       const rawKey = 'quiver:5d20b8e1c4';
       const stub = 'provider-missing-quiver-house-quiver-5d20b8e1c4';
       await seedHouseStub(
@@ -474,10 +474,10 @@ describe('providerMissingStubClose', () => {
         `provider-only:quiver:${rawKey}`,
       );
 
-      expect((await sweepProviderOnlyReviewStubs(makeEnv())).cleared).toBe(1);
+      expect((await sweepProviderOnlyReviewStubs(makeEnv())).parked).toBe(1);
       const swept = await d1.prepare('SELECT error FROM filings WHERE doc_id = ?')
         .bind(stub).first<{ error: string | null }>();
-      expect(swept?.error).toBeNull();
+      expect(swept?.error).toBe(`provider-only:quiver:${rawKey}`);
 
       await d1.prepare(
         `INSERT INTO filings (doc_id, chamber, ingest_status, filing_type, first_seen_at)

@@ -460,7 +460,7 @@ describe('admin diagnostics API', () => {
 });
 
 describe('admin diagnostics: provider-only stub markers', () => {
-  it('leaves a sweep-closed truncated-payload stub marker out of filing errors', async () => {
+  it('leaves a parked open provider-lead marker out of filing errors', async () => {
     const { default: Database } = await import('libsql');
     const { d1Database } = await import('../../prices/__tests__/sqliteD1.ts');
     const { runMigrations } = await import('../migrations.ts');
@@ -488,11 +488,11 @@ describe('admin diagnostics: provider-only stub markers', () => {
       ).run();
 
       const env = { DB: d1 } as never;
-      expect((await sweepProviderOnlyReviewStubs(env)).cleared).toBe(1);
+      expect((await sweepProviderOnlyReviewStubs(env)).parked).toBe(1);
       const swept = await d1.prepare('SELECT ingest_status, error FROM filings WHERE doc_id = ?')
         .bind(stub).first<{ ingest_status: string; error: string | null }>();
-      // Raw-key preservation is intact: the marker is still stored.
-      expect(swept?.ingest_status).toBe('verified_empty');
+      // The lead stays open (never verified_empty) and keeps its raw-key marker.
+      expect(swept?.ingest_status).toBe('needs_review');
       expect(swept?.error).toBe(marker);
 
       const res = await app.request(
@@ -555,7 +555,7 @@ describe('admin diagnostics: provider-only stub markers', () => {
         DB: d1,
         INGEST_QUEUE: { send: async () => undefined, sendBatch: async () => undefined },
       } as never;
-      expect((await sweepProviderOnlyReviewStubs(env)).cleared).toBe(1);
+      expect((await sweepProviderOnlyReviewStubs(env)).parked).toBe(1);
 
       // The official filing lands later and matches only on the raw key.
       await d1.prepare(

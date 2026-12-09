@@ -566,8 +566,8 @@ describe('handleAutopilotTick — doc_class consumers', () => {
     expect(sql.indexOf("WHEN 'typed'")).toBeLessThan(sql.indexOf('filed_date'));
   });
 
-  it('auto-resolves an empty doc as no-transactions with an audit row (no model spend)', async () => {
-    const state = makeState({ runRow: runRow(), docs: [doc('H-1', 'empty')] });
+  it('auto-resolves an empty non-transaction report (278-E) as no-transactions with an audit row (no model spend)', async () => {
+    const state = makeState({ runRow: runRow(), docs: [doc('E-2026-jane-doe-2026-278e', 'empty')] });
     const { env } = makeEnv(state);
     const check = vi.fn();
     await handleAutopilotTick(env, 'run-1', {
@@ -579,7 +579,7 @@ describe('handleAutopilotTick — doc_class consumers', () => {
     expect(state.budget.size).toBe(0); // zero USD reserved or spent
     const resolve = state.reviewUpdates.find((update) => /SET resolved = 1/.test(update.sql));
     expect(resolve).toBeDefined();
-    expect(resolve!.params[0]).toBe('H-1');
+    expect(resolve!.params[0]).toBe('E-2026-jane-doe-2026-278e');
     // Honest resolution: resolution_kind + a non-blank resolution_reason are
     // set in the SAME statement that flips resolved=1 (what
     // trg_review_queue_honest_resolution, migration 0082, requires).
@@ -590,15 +590,15 @@ describe('handleAutopilotTick — doc_class consumers', () => {
     // filing stuck at needs_review forever) this fix closes.
     const filingUpdate = state.filingUpdates.find((update) => /ingest_status = 'verified_empty'/.test(update.sql));
     expect(filingUpdate).toBeDefined();
-    expect(filingUpdate!.params).toContain('H-1');
+    expect(filingUpdate!.params).toContain('E-2026-jane-doe-2026-278e');
     expect(state.decisions.some((params) => params[2] === 'auto_resolved_empty')).toBe(true);
     const final = finalUpdate(state);
     const outcomes = JSON.parse(String(final!.params[6])) as Array<Record<string, unknown>>;
-    expect(outcomes[0]).toMatchObject({ docId: 'H-1', outcome: 'resolved_empty', docClass: 'empty' });
+    expect(outcomes[0]).toMatchObject({ docId: 'E-2026-jane-doe-2026-278e', outcome: 'resolved_empty', docClass: 'empty' });
   });
 
-  it('keeps a sampled empty doc in review as a human spot-check', async () => {
-    const state = makeState({ runRow: runRow(), docs: [doc('H-1', 'empty')] });
+  it('keeps a sampled empty 278-E in review as a human spot-check', async () => {
+    const state = makeState({ runRow: runRow(), docs: [doc('E-2026-jane-doe-2026-278e', 'empty')] });
     const { env } = makeEnv(state);
     await handleAutopilotTick(env, 'run-1', {
       check: vi.fn() as never,
@@ -608,6 +608,26 @@ describe('handleAutopilotTick — doc_class consumers', () => {
     const final = finalUpdate(state);
     const skipReasons = JSON.parse(String(final!.params[7])) as Record<string, number>;
     expect(skipReasons.empty_spot_check).toBe(1);
+  });
+
+  it('never resolves an empty-classed transaction report: holds it open as a blocked failure', async () => {
+    for (const docId of ['H-1', 'S-0a1b2c3d-0000-4000-8000-000000000000', 'E-2025-tulsi-gabbard-05-21-2025-278t', 'E-2026-scott-a-kupor-06-22-2026-278t-1']) {
+      const state = makeState({ runRow: runRow(), docs: [doc(docId, 'empty')] });
+      const { env } = makeEnv(state);
+      const check = vi.fn();
+      await handleAutopilotTick(env, 'run-1', { check: check as never, random: () => 0.99 });
+      expect(check).not.toHaveBeenCalled();
+      expect(state.reviewUpdates.some((update) => /SET resolved = 1/.test(update.sql))).toBe(false);
+      expect(state.filingUpdates.some((update) => /verified_empty/.test(update.sql))).toBe(false);
+      const hold = state.reviewUpdates.find(
+        (update) => /agreement_suppression_reason = 'transaction_report_zero_rows'/.test(update.sql),
+      );
+      expect(hold).toBeDefined();
+      expect(state.decisions.some((params) => params[2] === 'auto_resolved_empty')).toBe(false);
+      const final = finalUpdate(state);
+      const outcomes = JSON.parse(String(final!.params[6])) as Array<Record<string, unknown>>;
+      expect(outcomes[0]).toMatchObject({ docId, outcome: 'quarantined', reason: 'transaction_report_zero_rows' });
+    }
   });
 
   it('quarantines a corrupt doc immediately (cascade suppressed, humans keep it)', async () => {

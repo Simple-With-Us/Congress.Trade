@@ -1,0 +1,86 @@
+import { describe, it, expect } from 'vitest';
+import { buildAdminRouter } from '../routes.ts';
+import { isKnownTransactionReport } from '../../extraction/transactionReport.ts';
+
+const app = buildAdminRouter();
+
+describe('isKnownTransactionReport', () => {
+  it('treats PTRs and OGE 278-Ts as transaction reports, not annual/termination reports or feed leads', () => {
+    expect(isKnownTransactionReport('H-2026-20035118')).toBe(true);
+    expect(isKnownTransactionReport('S-fda235b3-bad7-4637-8fa1-053f354d929c')).toBe(true);
+    expect(isKnownTransactionReport('E-2025-tulsi-gabbard-05-21-2025-278t')).toBe(true);
+    expect(isKnownTransactionReport('E-2026-scott-a-kupor-06-22-2026-278t-1')).toBe(true);
+    expect(isKnownTransactionReport('E-undated-pam-bondi-2026-278term')).toBe(false);
+    expect(isKnownTransactionReport('E-2026-jane-doe-2026-278e')).toBe(false);
+    expect(isKnownTransactionReport('provider-missing-quiver-house-quiver-abc')).toBe(false);
+    expect(isKnownTransactionReport(null)).toBe(false);
+  });
+});
+
+describe('POST /review/:docId/reopen-rejected on a zero-row verified_empty close', () => {
+  async function setup(docId: string) {
+    const { default: Database } = await import('libsql');
+    const { d1Database } = await import('../../prices/__tests__/sqliteD1.ts');
+    const { runMigrations } = await import('../migrations.ts');
+    const fileDb = new Database(':memory:');
+    const d1 = d1Database(fileDb);
+    await runMigrations(d1);
+    // Agreement-cascade columns come from the cascade's own schema step.
+    for (const col of [
+      'agreement_attempted_at TEXT', 'agreement_attempts INTEGER DEFAULT 0', 'agreement_tier TEXT',
+      'agreement_next_attempt_at TEXT', 'agreement_claim_token TEXT', 'agreement_claimed_at TEXT',
+      'agreement_suppressed_at TEXT', 'agreement_suppression_reason TEXT',
+    ]) {
+      await d1.prepare(`ALTER TABLE review_queue ADD COLUMN ${col}`).run().catch(() => undefined);
+    }
+    await d1.prepare(
+      `INSERT INTO filings (doc_id, chamber, ingest_status, filing_type, first_seen_at, raw_object_key)
+       VALUES (?, 'executive', 'verified_empty', 'P', '2026-08-04T00:00:00.000Z', ?)`,
+    ).bind(docId, `raw/${docId}`).run();
+    await d1.prepare(
+      `INSERT INTO review_queue (doc_id, reason, payload, created_at, resolved, review_revision)
+       VALUES (?, 'extract_empty_failure,no_transactions_extracted', '{}', '2026-08-04T00:00:00.000Z', 0, 1)`,
+    ).bind(docId).run();
+    await d1.prepare(
+      `UPDATE review_queue SET resolved = 1, resolution_kind = 'verified_empty',
+              resolution_reason = 'doc_class_empty_no_transactions', resolved_at = CURRENT_TIMESTAMP,
+              review_revision = 2
+        WHERE doc_id = ?`,
+    ).bind(docId).run();
+    const env = { ADMIN_TOKEN: 'admin-secret', DB: d1 } as never;
+    const reopen = (body: unknown) => app.request(
+      `/review/${docId}/reopen-rejected`,
+      { method: 'POST', headers: { Authorization: 'Bearer admin-secret', 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      env,
+    );
+    return { d1, fileDb, reopen };
+  }
+
+  it('reopens a 278-T that was closed verified_empty with zero rows', async () => {
+    const docId = 'E-2025-tulsi-gabbard-05-21-2025-278t';
+    const { d1, fileDb, reopen } = await setup(docId);
+    try {
+      const res = await reopen({ reviewRevision: 2, reason: 'zero-row close was an extraction failure' });
+      expect(res.status).toBe(200);
+      const row = await d1.prepare('SELECT resolved, resolution_kind, review_revision FROM review_queue WHERE doc_id = ?')
+        .bind(docId).first<{ resolved: number; resolution_kind: string | null; review_revision: number }>();
+      expect(row).toMatchObject({ resolved: 0, resolution_kind: null, review_revision: 3 });
+      const filing = await d1.prepare('SELECT ingest_status FROM filings WHERE doc_id = ?')
+        .bind(docId).first<{ ingest_status: string }>();
+      expect(filing?.ingest_status).toBe('needs_review');
+    } finally {
+      fileDb.close();
+    }
+  });
+
+  it('still refuses to reopen a verified_empty annual (278-E) report', async () => {
+    const docId = 'E-2026-jane-doe-2026-278e';
+    const { fileDb, reopen } = await setup(docId);
+    try {
+      const res = await reopen({ reviewRevision: 2 });
+      expect(res.status).toBe(409);
+    } finally {
+      fileDb.close();
+    }
+  });
+});

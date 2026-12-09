@@ -83,6 +83,7 @@ import { pollBatch, submitBatch, type BatchChamber, type BatchDoc, type BatchPro
 import { ensureDocClass, DOC_CLASS_ORDER_SQL, type DocClass } from './docClassifier.ts';
 import { recordIngestionDecision } from '../shared/ingestionDecisions.ts';
 import { allProvidersThrottled } from '../shared/monitorBudgetGate.ts';
+import { isKnownTransactionReport, ZERO_ROW_TRANSACTION_REPORT_REASON } from './transactionReport.ts';
 import { settleAutopilotBudgetReceipt } from '../shared/llmSpend.ts';
 
 const MICRO = 1_000_000;
@@ -982,6 +983,32 @@ async function quarantineCorruptDoc(env: Env, docId: string): Promise<boolean> {
 }
 
 /**
+ * Keep a zero-row known transaction report open in review as a blocked
+ * failure: suppress the paid cascade, never resolve it.  A human (or a later
+ * reader fix plus retry-auto) must extract the trades.
+ */
+async function holdZeroRowTransactionReport(env: Env, docId: string): Promise<boolean> {
+  const nowIso = new Date().toISOString();
+  const result = await run(
+    env.DB,
+    `UPDATE review_queue
+        SET agreement_suppressed_at = ?, agreement_suppression_reason = '${ZERO_ROW_TRANSACTION_REPORT_REASON}',
+            review_revision = review_revision + 1
+      WHERE doc_id = ? AND resolved = 0 AND agreement_suppressed_at IS NULL`,
+    [nowIso, docId],
+  );
+  if ((result.meta?.changes ?? 0) === 0) return false;
+  await recordIngestionDecision(env.DB, {
+    docId,
+    action: 'doc_quarantined',
+    source: 'pipeline',
+    reason: ZERO_ROW_TRANSACTION_REPORT_REASON,
+    payload: { resolvedBy: 'backlog-autopilot', docClass: 'empty' },
+  });
+  return true;
+}
+
+/**
  * Auto-resolve an empty doc as no-transactions. Lease-respecting guarded
  * UPDATE — a claimed/suppressed/resolved row is never touched.
  *
@@ -998,6 +1025,8 @@ async function quarantineCorruptDoc(env: Env, docId: string): Promise<boolean> {
  * row).
  */
 async function resolveEmptyDoc(env: Env, docId: string, now: Date): Promise<boolean> {
+  // Defense in depth: a transaction report is never verified_empty.
+  if (isKnownTransactionReport(docId)) return false;
   const leaseExpired = new Date(now.getTime() - AGREEMENT_CLAIM_LEASE_MS).toISOString();
   const results = await batch(env.DB, [
     [
@@ -1196,6 +1225,28 @@ export async function handleAutopilotTick(
 
     // empty → auto-resolve as no-transactions, keeping a sampled fraction in
     // review as a human spot-check on the classifier itself.
+    // A known-filer transaction report (PTR / 278-T) is never empty: nobody
+    // files one without trades, so an 'empty' class there is a misclassified
+    // or unreadable document.  Hold it open as a blocked failure instead.
+    if (docClass === 'empty' && isKnownTransactionReport(doc.doc_id)) {
+      const held = await holdZeroRowTransactionReport(env, doc.doc_id).catch(() => {
+        deps.signal?.throwIfAborted();
+        return false;
+      });
+      state.docsDeferred += 1;
+      state.outcomes.push({
+        docId: doc.doc_id,
+        outcome: held ? 'quarantined' : 'deferred',
+        reason: held ? ZERO_ROW_TRANSACTION_REPORT_REASON : 'zero_row_hold_conflict',
+        docClass,
+      });
+      state.skipReasons[ZERO_ROW_TRANSACTION_REPORT_REASON]
+        = (state.skipReasons[ZERO_ROW_TRANSACTION_REPORT_REASON] ?? 0) + 1;
+      const next = await persistRunState(env, runId, revision, state);
+      if (next == null) return;
+      revision = next;
+      continue;
+    }
     if (docClass === 'empty') {
       if (random() < knobs.emptySpotcheckRate) {
         state.docsDeferred += 1;
