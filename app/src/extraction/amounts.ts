@@ -231,9 +231,10 @@ function extractEmbeddedDollarRanges(text: string): AmountRange | null {
 function snapToBracket(lo: number, hi: number | null): AmountBracket | null {
   // Prefer a bracket whose bounds nearly equal the parsed values.
   for (const b of STOCK_ACT_BRACKETS) {
-    const bMax = b.max ?? Number.POSITIVE_INFINITY;
-    const hiVal = hi ?? bMax;
-    if (Math.abs(b.min - lo) <= 1 && (b.max === null ? hi === null : Math.abs(bMax - hiVal) <= 1)) {
+    // An open-ended read (hi null) only matches an open-ended bracket: it
+    // must never pick up a closed bracket's upper bound ("Over $1,000,000"
+    // used to become $1,000,001 - $5,000,000).
+    if (Math.abs(b.min - lo) <= 1 && (b.max === null ? hi === null : hi !== null && Math.abs(b.max - hi) <= 1)) {
       return b;
     }
   }

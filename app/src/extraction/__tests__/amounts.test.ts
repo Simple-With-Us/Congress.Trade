@@ -148,3 +148,17 @@ describe('parseAmountRange -> canonical bracket', () => {
     }
   });
 });
+
+describe('open-ended filed amounts keep no upper bound', () => {
+  it.each([
+    ['Over $1,000,000', 1_000_001],
+    ['Spouse/DC Over $1,000,000', 1_000_001],
+    ['$1,000,001 +', 1_000_001],
+    ['Over $50,000,000', 50_000_001],
+    ['$50,000,001 +', 50_000_001],
+  ])('%s', (raw, min) => {
+    const r = parseAmountRange(raw);
+    expect(r).toMatchObject({ min, max: null });
+    expect(isValidBracket(r.min!, r.max)).toBe(true);
+  });
+});
