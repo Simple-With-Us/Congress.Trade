@@ -38,6 +38,7 @@
  *   ACCESS_AUD + ACCESS_TEAM_DOMAIN (with an Access app in front), to lock down.
  */
 
+import { isKnownTransactionReport } from '../extraction/transactionReport.ts';
 import { Hono, type Context } from 'hono';
 import {
   AnalystRowSchema,
@@ -4405,9 +4406,14 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
     }
     if (!review) return c.json({ error: 'review item not found' }, 404);
     if (review.resolved !== 1) return c.json({ error: 'review item is already pending' }, 409);
-    if (review.resolution_kind !== 'rejected') {
+    // A zero-row 'verified_empty' close of a known transaction report (PTR /
+    // 278-T) is an extraction failure, never a real empty filing, so it can be
+    // reopened here exactly like a reject.
+    const reopenable = review.resolution_kind === 'rejected'
+      || (review.resolution_kind === 'verified_empty' && isKnownTransactionReport(docId));
+    if (!reopenable) {
       return c.json({
-        error: 'review item is not a reject; use /unpublish for published rows',
+        error: 'review item is not a reject or a zero-row transaction-report close; use /unpublish for published rows',
         resolutionKind: review.resolution_kind,
       }, 409);
     }
@@ -4436,8 +4442,8 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
                   resolution_reason = NULL,
                   resolved_at = NULL,
                   review_revision = review_revision + 1
-            WHERE doc_id = ? AND resolved = 1 AND review_revision = ? AND resolution_kind = 'rejected'`,
-          [holdReason, nowIso, holdReason, docId, reviewRevision],
+            WHERE doc_id = ? AND resolved = 1 AND review_revision = ? AND resolution_kind = ?`,
+          [holdReason, nowIso, holdReason, docId, reviewRevision, review.resolution_kind],
         ],
         [
           `UPDATE filings SET ingest_status = 'needs_review' WHERE doc_id = ?`,
@@ -5998,6 +6004,18 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
             error LIKE 'provider-only:%'
             AND (
               ingest_status = 'verified_empty'
+              -- An open, parked provider lead lives in the review queue
+              -- (provider_lead_official_not_found); it is a completeness
+              -- lead there, not a filing error here.
+              OR (
+                ingest_status = 'needs_review'
+                AND EXISTS (
+                  SELECT 1 FROM review_queue rq
+                   WHERE rq.doc_id = filings.doc_id
+                     AND rq.resolved = 0
+                     AND rq.reason = 'provider_discovered_missing_official'
+                )
+              )
               OR (
                 ingest_status = 'error'
                 AND EXISTS (

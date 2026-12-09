@@ -64,7 +64,6 @@ import {
 } from '../extraction/deterministicDrain.ts';
 import { DESYNCED_INGEST_STATUSES, reconcileResolvedReviewStatus } from './reviewStatusReconcile.ts';
 import {
-  PROVIDER_ONLY_LEAD_CLEARED_REASON,
   reconcileProviderMissingStubsWithOfficial,
   type ProviderMissingStubReconcileResult,
 } from './providerMissingStubClose.ts';
@@ -600,7 +599,7 @@ export interface AutonomySweepResult {
   ceiling: CeilingSweepResult | null;
   stranded: StrandedSweepResult | null;
   resolvedDesync: ResolvedDesyncSweepResult | null;
-  /** Provider-only placeholder review rows closed to verified_empty. */
+  /** Provider-only leads kept open and parked from the cascade (never closed as verified_empty). */
   providerOnlyStubs: ProviderOnlyStubSweepResult | null;
   /** Open or sweep-closed provider-only stubs rejected because the official filing has since persisted. */
   providerStubOfficialReconcile: ProviderMissingStubReconcileResult | null;
@@ -1085,117 +1084,61 @@ export async function sweepLivenessAlarms(
 }
 
 export interface ProviderOnlyStubSweepResult {
-  cleared: number;
-  /** Stub filings moved to verified_empty alongside their review close. */
-  filingsUpdated: number;
+  /** Open provider leads parked (kept open, cascade suppressed). */
+  parked: number;
 }
 
 /**
  * Provider-only placeholder review rows (tradeLatency.ts
- * routeProviderOnlyObservationsToReview) are synthetic leads: the filing row
- * has raw_object_key IS NULL because nothing was ever fetched to extract, so
- * such a row can never gain a live transaction. The honest terminal state for
- * one is verified_empty / provider_only_lead_cleared.
+ * routeProviderOnlyObservationsToReview) are completeness leads from outside
+ * feeds: a feed reported a trade and no official House/Senate/OGE filing was
+ * matched.  Feed data is never published and a lead is never "verified empty":
+ * it means CT may have missed an official filing.
  *
- * That close used to live ONLY in the deploy-time migration statement list, so
- * between deploys every new provider-only observation piled up in the admin
- * review queue (and fired the Publisher review_queue.entered webhook) until
- * the next ship re-ran migrations. This sweep applies the exact same terminal
- * state hourly, bounded and idempotent, so the next similar row closes itself.
- *
- * The stub's filing row is moved to verified_empty in the same batch.  Its
- * filings.error is cleared, except the provider-only raw-key marker on a stub
- * whose review payload was truncated to invalid JSON: that marker is the only
- * untruncated raw key the later official-side reconcile can match on.
- * reviewStatusReconcile.ts deliberately skips provider-missing-* docs, so
- * nothing else would ever bring the synthetic filing out of needs_review.
- * The filing step also heals stubs the deploy-time migration closed earlier
- * without touching their filing.
- *
- * The official-counterpart case (an official filing now exists) is left to
- * providerMissingStubClose.ts, which rejects the stub as a duplicate when the
- * provider observation is reprocessed or when the hourly
- * reconcileProviderMissingStubsWithOfficial pass finds a persisted counterpart
- * — this sweep never invents that verdict, and both paths still override this
- * sweep's verified_empty close if the official filing lands later. review_revision is bumped so a concurrent
- * duplicate rejection that read the pre-sweep revision no-ops cleanly.
- * Rows with stored raw bytes or a live transaction are excluded so a real
- * filing that happens to carry this reason is never swept.
+ * This sweep keeps each open lead visible in the review queue (resolved = 0)
+ * and parks it from the paid agreement cascade with
+ * agreement_suppression_reason = 'provider_lead_official_not_found'.  The only
+ * automatic close is providerMissingStubClose.ts, which rejects the stub as a
+ * duplicate once the official filing persists.  review_revision is bumped so
+ * a concurrent duplicate rejection that read the pre-sweep revision no-ops
+ * cleanly.  Rows with stored raw bytes or a live transaction are excluded so a
+ * real filing that happens to carry this reason is never touched.
  */
+export const PROVIDER_LEAD_OPEN_REASON = 'provider_lead_official_not_found';
+
 export async function sweepProviderOnlyReviewStubs(
   env: Env,
   opts: { limit?: number } = {},
 ): Promise<ProviderOnlyStubSweepResult> {
   const limit = opts.limit ?? 500;
-  const statusPlaceholders = DESYNCED_INGEST_STATUSES.map(() => '?').join(',');
-  const results = await batch(env.DB, [
-    [
-      `UPDATE review_queue
-          SET resolved = 1,
-              resolution_kind = 'verified_empty',
-              resolution_reason = ?,
-              resolved_at = CURRENT_TIMESTAMP,
-              review_revision = review_revision + 1
-        WHERE resolved = 0
-          AND reason = 'provider_discovered_missing_official'
-          AND doc_id IN (
-            SELECT rq.doc_id
-              FROM review_queue rq
-              LEFT JOIN filings f ON f.doc_id = rq.doc_id
-             WHERE rq.resolved = 0
-               AND rq.reason = 'provider_discovered_missing_official'
-               AND (f.raw_object_key IS NULL OR f.raw_object_key = '')
-               AND NOT EXISTS (
-                 SELECT 1 FROM transactions t
-                  WHERE t.doc_id = rq.doc_id AND t.deprecated_at IS NULL
-               )
-             ORDER BY rq.created_at ASC
-             LIMIT ?
-          )`,
-      [PROVIDER_ONLY_LEAD_CLEARED_REASON, limit],
-    ],
-    [
-      `UPDATE filings
-          SET ingest_status = 'verified_empty',
-              -- Keep the provider-only:{provider}:{raw key} marker when the
-              -- review payload is truncated (invalid) JSON: it is then the only
-              -- untruncated copy of the raw provider key, and the hourly
-              -- reconcileProviderMissingStubsWithOfficial needs it for the exact
-              -- trade_latency_candidates.provider_key match on hashed keys.
-              error = CASE
-                        WHEN error LIKE 'provider-only:%'
-                          AND EXISTS (
-                            SELECT 1 FROM review_queue rqp
-                             WHERE rqp.doc_id = filings.doc_id
-                               AND rqp.reason = 'provider_discovered_missing_official'
-                               AND NOT json_valid(COALESCE(rqp.payload, ''))
-                          )
-                        THEN error
-                        ELSE NULL
-                      END
-        WHERE doc_id IN (
-          SELECT f.doc_id
-            FROM filings f
-            JOIN review_queue rq ON rq.doc_id = f.doc_id
-           WHERE rq.resolved = 1
+  const nowIso = new Date().toISOString();
+  const result = await run(
+    env.DB,
+    `UPDATE review_queue
+        SET agreement_suppressed_at = ?,
+            agreement_suppression_reason = ?,
+            review_revision = review_revision + 1
+      WHERE resolved = 0
+        AND reason = 'provider_discovered_missing_official'
+        AND agreement_suppressed_at IS NULL
+        AND doc_id IN (
+          SELECT rq.doc_id
+            FROM review_queue rq
+            LEFT JOIN filings f ON f.doc_id = rq.doc_id
+           WHERE rq.resolved = 0
              AND rq.reason = 'provider_discovered_missing_official'
-             AND rq.resolution_kind = 'verified_empty'
-             AND rq.resolution_reason = ?
-             AND f.ingest_status IN (${statusPlaceholders})
+             AND rq.agreement_suppressed_at IS NULL
              AND (f.raw_object_key IS NULL OR f.raw_object_key = '')
              AND NOT EXISTS (
                SELECT 1 FROM transactions t
-                WHERE t.doc_id = f.doc_id AND t.deprecated_at IS NULL
+                WHERE t.doc_id = rq.doc_id AND t.deprecated_at IS NULL
              )
+           ORDER BY rq.created_at ASC
            LIMIT ?
         )`,
-      [PROVIDER_ONLY_LEAD_CLEARED_REASON, ...DESYNCED_INGEST_STATUSES, limit],
-    ],
-  ]);
-  return {
-    cleared: results[0]?.meta?.changes ?? 0,
-    filingsUpdated: results[1]?.meta?.changes ?? 0,
-  };
+    [nowIso, PROVIDER_LEAD_OPEN_REASON, limit],
+  );
+  return { parked: result.meta?.changes ?? 0 };
 }
 
 export interface AlreadyPublishedReviewSweepResult {
@@ -1473,9 +1416,7 @@ export async function runAutonomySweeps(
     errors.push(`providerStubOfficialReconcile: ${(err as Error).message}`);
   }
 
-  // Close provider-only placeholder stubs before the desync reconcile below,
-  // so reconcileResolvedReviewStatus can stamp their synthetic filing's
-  // ingest_status to verified_empty in the same run.
+  // Park (never close) provider-only leads that have no official match yet.
   try {
     throwIfAborted();
     result.providerOnlyStubs = await sweepProviderOnlyReviewStubs(env);

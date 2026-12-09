@@ -1035,24 +1035,10 @@ export const REVIEW_QUEUE_RESOLUTION_REASON_SCHEMA_STATEMENTS = [
           resolved_at = COALESCE(resolved_at, created_at)
     WHERE resolved = 1
       AND resolution_kind IS NULL`,
-  // Ongoing sweep (originally PR #1180, previously living unconditionally in
-  // CLEAN_OCR_DOT_LEADERS_SCHEMA_STATEMENTS / migration 0067's mirror — moved
-  // here, after resolution_kind/resolution_reason exist, because
-  // trg_review_queue_honest_resolution below is a durable DB object: once
-  // installed by any earlier deploy, it enforces on every future UPDATE that
-  // sets resolved=1 regardless of that statement's position in THIS list, so
-  // the bare `SET resolved = 1` it used to run would abort on every redeploy
-  // for as long as routeProviderOnlyObservationsToReview (tradeLatency.ts)
-  // keeps creating new provider-only rows. Provider-only placeholder filings
-  // have no raw_object_key — nothing was ever fetched to extract from — so
-  // they can never gain a live transaction; 'verified_empty' is honest here.
-  `UPDATE review_queue
-      SET resolved = 1,
-          resolution_kind = 'verified_empty',
-          resolution_reason = 'provider_only_lead_cleared',
-          resolved_at = CURRENT_TIMESTAMP
-    WHERE reason = 'provider_discovered_missing_official'
-      AND resolved = 0`,
+  // (Removed: the deploy-time blanket close of open provider-only stubs as
+  // verified_empty.  Outside-feed leads are completeness checks, never
+  // verified-empty filings; autonomySweeps.sweepProviderOnlyReviewStubs now
+  // keeps them open and parked until the official filing is matched.)
   `CREATE INDEX IF NOT EXISTS idx_review_queue_resolution_kind
      ON review_queue (resolved, resolution_kind)`,
   'DROP TRIGGER IF EXISTS trg_review_queue_honest_resolution',
