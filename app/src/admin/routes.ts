@@ -326,6 +326,7 @@ import { executeAdminSchemaMigrations } from './schemaMigrationRunner.ts';
 import { ensurePeerImportSchemaColumns } from './ensurePeerSchema.ts';
 import { getQualityCrosscheck } from '../analytics/quality.ts';
 import { runFilingsHygiene } from '../ingestion/reviewStatusReconcile.ts';
+import { restoreFiling, type RestoreFilingBody } from './restoreFiling.ts';
 import { backfillIngestFailureReviewQueue } from '../ingestion/ingestFailureReviewQueue.ts';
 import { notifyReviewQueuePublisher } from '../ingestion/reviewQueueNotify.ts';
 import {
@@ -7574,6 +7575,21 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
   // residential egress does not re-hit primary sources (IP reputation +
   // consistency with the copy used for reviews).
   // PDF and HTML (and any other stored content-type) are returned as-is.
+  // --- POST /filings/:docId/restore ----------------------------------------
+  // Re-create a purged filing row plus its stored original from the official
+  // source, for a doc the review queue already knows (see restoreFiling.ts).
+  r.post('/filings/:docId/restore', async (c) => {
+    let body: RestoreFilingBody = {};
+    try {
+      const text = await c.req.text();
+      if (text) body = JSON.parse(text) as RestoreFilingBody;
+    } catch {
+      return c.json({ error: 'invalid JSON body' }, 400);
+    }
+    const result = await restoreFiling(c.env, c.req.param('docId'), body);
+    return c.json(result.body, result.status);
+  });
+
   r.get('/filings/:docId/raw', async (c) => {
     const docId = c.req.param('docId');
     if (!docId?.trim()) return c.json({ error: 'docId is required' }, 400);
