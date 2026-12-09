@@ -1,6 +1,7 @@
 # Reference only; do not copy this file to `.dev.vars`.
 # From the repository root, run `bash scripts/cloud-setup.sh`. It creates the
-# gitignored `.dev.vars` with the Infisical app/shared machine-identity bootstrap
+# gitignored `.dev.vars` with the Infisical app/shared bootstrap (service
+# tokens preferred; the universal-auth pairs remain as the fallback route)
 # plus the narrow documented Sentry/local-admin selectors needed before async
 # Infisical resolution. Provider keys remain in Infisical.
 #
@@ -15,19 +16,33 @@
 # GET /api/admin/config-sources.
 
 # Infisical runtime secret resolver. In production, Cloudflare should only need
-# these bootstrap machine-identity credentials; provider/app secrets are fetched
-# from Infisical at runtime and cached briefly in Worker memory.
+# these bootstrap credentials; provider/app secrets are fetched from Infisical
+# at runtime and cached briefly in Worker memory.
+#
+# End state: scoped service tokens. INFISICAL_APP_TOKEN is the congress-trade
+# prod token (read + write; the admin settings write-through requires write)
+# and INFISICAL_SHARED_TOKEN is the shared-at-ct prod token (read-only). When
+# a token is set for a source it is presented directly as the bearer and no
+# login exchange happens for that source. INFISICAL_TOKEN is accepted as the
+# app token's generic/CLI binding name (the sidecars use it that way). The
+# CLIENT_ID/CLIENT_SECRET pairs below are the legacy universal-auth fallback
+# route, used only for a source with no token bound; leave them blank when
+# tokens are bound.
 INFISICAL_BASE_URL="https://app.infisical.com"
 INFISICAL_ENV="prod"
 INFISICAL_CACHE_TTL_SECONDS="600"
-# Keep "true" during migration so existing Worker secrets remain a compatibility
-# fallback. Set to "false" after Infisical runtime resolution is verified.
+# Explicit "true"/"false" always wins. When unset, env fallback defaults on in
+# universal-auth mode and off in service-token mode (the boot overlay in
+# src/deno/main.ts has already populated the Env record from Infisical then).
 INFISICAL_ALLOW_ENV_FALLBACK="true"
 INFISICAL_APP_PROJECT_ID=""
+INFISICAL_APP_TOKEN=""
+INFISICAL_TOKEN=""
 INFISICAL_APP_CLIENT_ID=""
 INFISICAL_APP_CLIENT_SECRET=""
 INFISICAL_APP_SECRET_PATH="/"
 INFISICAL_SHARED_PROJECT_ID=""
+INFISICAL_SHARED_TOKEN=""
 INFISICAL_SHARED_CLIENT_ID=""
 INFISICAL_SHARED_CLIENT_SECRET=""
 INFISICAL_SHARED_SECRET_PATH="/"
