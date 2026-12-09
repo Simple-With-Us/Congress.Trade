@@ -1,9 +1,18 @@
 /**
- * Runtime secret resolver backed by Infisical machine identities.
+ * Runtime secret resolver backed by Infisical service tokens, with the
+ * legacy universal-auth machine identities kept as a fallback route.
+ *
+ * Per source, when a scoped service token is bound (INFISICAL_APP_TOKEN for
+ * the app project, INFISICAL_SHARED_TOKEN for the shared project; the app
+ * source also accepts the generic INFISICAL_TOKEN binding), the token is
+ * presented directly as the bearer and no login exchange happens.  When no
+ * token is bound for a source, that source uses the universal-auth login
+ * path exactly as before, so deploying this code before any token exists
+ * changes nothing.
  *
  * Cloudflare Worker secrets should only need to hold the Infisical bootstrap
- * credentials. Provider keys are read from Infisical on demand and cached in
- * isolate memory for a short TTL. Optional KV caching is encrypted only when
+ * credentials.  Provider keys are read from Infisical on demand and cached in
+ * isolate memory for a short TTL.  Optional KV caching is encrypted only when
  * strong runtime secret material is configured; no resolved secret values are
  * written to D1, R2, logs, or diagnostics.
  */
@@ -24,7 +33,18 @@ interface SourceConfig {
   projectId?: string;
   clientId?: string;
   clientSecret?: string;
+  /** Scoped service token for this source; presented directly as the bearer. */
+  serviceToken?: string;
   secretPath: string;
+}
+
+/**
+ * Read an env value that is not (yet) a declared field of the shared Env
+ * type — the per-source service-token bindings — without widening Env.
+ */
+function tokenEnvValue(env: Env, name: string): string | undefined {
+  const value = (env as unknown as Record<string, unknown>)[name];
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 interface CacheEntry {
@@ -86,8 +106,22 @@ function envName(env: Env): string {
   );
 }
 
+export function isServiceTokenMode(env: Env): boolean {
+  return sourceConfigs(env).some(
+    (source) => sourceConfigured(source) && Boolean(source.serviceToken),
+  );
+}
+
 function envFallbackAllowed(env: Env): boolean {
-  return env.INFISICAL_ALLOW_ENV_FALLBACK !== 'false';
+  if (env.INFISICAL_ALLOW_ENV_FALLBACK === 'false') return false;
+  if (env.INFISICAL_ALLOW_ENV_FALLBACK === 'true') return true;
+  // Unset: universal-auth mode keeps the historical default (fallback on).
+  // Service-token mode defaults the fallback OFF — at swap time the boot
+  // overlay in main.ts has already populated the Env record from the merged
+  // Infisical cache, so a stale synced env copy must never outrank or
+  // substitute for a missing Infisical value.  An explicit "true" remains
+  // available as an escape hatch in either mode.
+  return !isServiceTokenMode(env);
 }
 
 function strongSecret(value: string | undefined): string | null {
@@ -101,6 +135,8 @@ function kvCacheSecret(env: Env): string | null {
   return (
     strongSecret(env.INFISICAL_APP_CLIENT_SECRET) ??
     strongSecret(env.INFISICAL_SHARED_CLIENT_SECRET) ??
+    strongSecret(tokenEnvValue(env, 'INFISICAL_APP_TOKEN')) ??
+    strongSecret(tokenEnvValue(env, 'INFISICAL_SHARED_TOKEN')) ??
     strongSecret(env.ADMIN_TOKEN)
   );
 }
@@ -131,6 +167,7 @@ function sourceConfigs(env: Env): SourceConfig[] {
       projectId: sharedProj,
       clientId: env.INFISICAL_SHARED_CLIENT_ID,
       clientSecret: env.INFISICAL_SHARED_CLIENT_SECRET,
+      serviceToken: tokenEnvValue(env, 'INFISICAL_SHARED_TOKEN'),
       secretPath: env.INFISICAL_SHARED_SECRET_PATH || '/',
     },
     {
@@ -138,13 +175,20 @@ function sourceConfigs(env: Env): SourceConfig[] {
       projectId: appProj,
       clientId: appClientId,
       clientSecret: appClientSecret,
+      // INFISICAL_TOKEN is the generic/CLI binding name; it maps to the app
+      // project, the same project the sidecars read with the CLI.
+      serviceToken:
+        tokenEnvValue(env, 'INFISICAL_APP_TOKEN') ?? tokenEnvValue(env, 'INFISICAL_TOKEN'),
       secretPath: env.INFISICAL_APP_SECRET_PATH || env.INFISICAL_SECRET_PATH || '/',
     },
   ];
 }
 
 function sourceConfigured(source: SourceConfig): boolean {
-  return Boolean(source.projectId && source.clientId && source.clientSecret);
+  return Boolean(
+    source.projectId &&
+      (source.serviceToken || (source.clientId && source.clientSecret)),
+  );
 }
 
 function configuredSources(env: Env): SourceConfig[] {
@@ -156,6 +200,10 @@ function resolverEnabled(env: Env): boolean {
 }
 
 function cacheKey(env: Env): string {
+  // Deliberately unchanged by the service-token branch: a source's auth
+  // mode is not part of the cache identity, because both routes read the
+  // same project/path values — the same reasoning that keeps a universal-auth
+  // credential rotation from invalidating the cache before its TTL.
   return `v2:${[
     cleanBaseUrl(env.INFISICAL_BASE_URL),
     envName(env),
@@ -202,6 +250,20 @@ async function login(
   return authToken;
 }
 
+/**
+ * The bearer for one source: its scoped service token presented directly
+ * when one is bound (no login exchange), otherwise the universal-auth
+ * login token, exactly as before.
+ */
+async function authToken(
+  baseUrl: string,
+  source: SourceConfig,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (source.serviceToken) return source.serviceToken;
+  return login(baseUrl, source, signal);
+}
+
 function secretEntries(payload: unknown): Array<{ key: string; value: string }> {
   const root = payload as {
     secrets?: unknown;
@@ -241,7 +303,7 @@ async function fetchSourceSecrets(
   includeImports = true,
   signal?: AbortSignal,
 ): Promise<Record<string, string>> {
-  const token = await login(baseUrl, source, signal);
+  const token = await authToken(baseUrl, source, signal);
   const params = new URLSearchParams({
     workspaceId: source.projectId || '',
     environment: infisicalEnv,
@@ -351,8 +413,8 @@ export async function updateSecret(
   
   const baseUrl = cleanBaseUrl(env.INFISICAL_BASE_URL);
   const infisicalEnv = envName(env);
-  const token = await login(baseUrl, source, options.signal);
-  
+  const token = await authToken(baseUrl, source, options.signal);
+
   const payload = {
     workspaceId: source.projectId,
     environment: infisicalEnv,
@@ -403,7 +465,7 @@ export async function deleteSecret(
   const source = configuredSource(env, sourceName);
   const baseUrl = cleanBaseUrl(env.INFISICAL_BASE_URL);
   const infisicalEnv = envName(env);
-  const token = await login(baseUrl, source, options.signal);
+  const token = await authToken(baseUrl, source, options.signal);
   const res = await trackedFetch(`${baseUrl}/api/v3/secrets/raw/${secretKey}`, {
     method: 'DELETE',
     headers: {
@@ -550,6 +612,16 @@ async function cacheEntry(env: Env): Promise<CacheEntry | null> {
 
   await refreshSecrets(env);
   return cache.get(key) ?? null;
+}
+
+/**
+ * The resolver's full merged cache (shared first, app wins on collisions),
+ * as a plain record.  Boot overlays this onto the process Env record so
+ * direct `env.<KEY>` consumers read Infisical values, not synced copies.
+ */
+export async function getMergedSecretValues(env: Env): Promise<Record<string, string>> {
+  const entry = await cacheEntry(env);
+  return entry ? { ...entry.values } : {};
 }
 
 export async function resolveSecret(env: Env, key: keyof Env & string): Promise<SecretResolution> {
