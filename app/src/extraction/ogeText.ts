@@ -97,7 +97,7 @@ const OCR_AMOUNT = `(?:${OCR_AMOUNT_TOKEN_SRC})`;
 // the local-OCR reader keeps it alongside the row for the park payload —
 // the two reads reconcile on type, date and amount only, see ogeLocalOcr.ts.
 const ROW_RE = new RegExp(
-  String.raw`(?<![\d,.])\d{1,5}[\.,:;]?\s+(.{1,200}?)\s+(Purchase|Sale|Exchange)\s+(\d{1,2}/\d{1,2}/\d{2,4})\s+(Yes|No)\s+(\$` +
+  String.raw`(?<![\d,.])\d{1,5}[\.,:;]?\s+(.{1,200}?)\s+(Purchase|Sale|Exchange)\s+(\d{1,2}/\d{1,2}/\d{2,4})\s+(Yes|No)\s+((?:Over\s+)?\$` +
     OCR_AMOUNT +
     String.raw`(?:\s*(?:-|–|—|−|•|·|to|\.(?=\s*\$))\s*\$?` +
     OCR_AMOUNT +
@@ -112,6 +112,18 @@ const ROW_RE = new RegExp(
 // own description, 2 type, 3 date, 4 notification flag, 5 the next row's "#".
 const BLANK_AMOUNT_ROW_RE =
   /^(.{1,200}?)\s+(Purchase|Sale|Exchange)\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\s+(Yes|No)\s+(\d{1,5})[\.,:;]?\s/i;
+
+// A 278-T row whose TYPE or DATE cell is blank in the filed PDF has no
+// "<type> <date> <flag> $" suffix of its own, so ROW_RE ran on into the next
+// row and took that row's type, date and amount; the next row then vanished
+// (E-2026-arjun-mody-02-27-2026-278t rows 36/37, 48/49, 150/151, 171/172).
+// The swallowed tail shows up inside the description as
+// "[<type>] [<date>] <Yes|No> <amount> <next #>".  Group 1 is the row's own
+// description, 2 type (optional), 3 date (optional), 4 notification flag,
+// 5 amount, 6 the next row's "#".  Only a row missing its type or its date can
+// match; a complete row never reaches this path.
+const SWALLOWED_NEXT_ROW_RE =
+  /^(.{1,200}?)\s+(?:(Purchase|Sale|Exchange)\s+)?(?:(\d{1,2}\/\d{1,2}\/\d{2,4})\s+)?(Yes|No)\s+((?:Over\s+)?\$[\d,]+(?:\s*[-–—−]\s*\$[\d,]+)?)\s+(\d{1,5})[\.,:;]?\s/i;
 
 const TX_TYPE_MAP: Record<string, TxType> = {
   purchase: 'B',
@@ -615,12 +627,39 @@ export function scanOgeRows(text: string): OgeRowScan {
         amountRaw = '';
         ROW_RE.lastIndex = nextRowStart;
       }
+      // Split off a row with a blank type or date that swallowed the next row
+      // (see SWALLOWED_NEXT_ROW_RE).  The blank field stays blank: the row is
+      // emitted with no date (null) or no type (''), which the normalizer
+      // holds for review, and the next row is re-scanned on its own.
+      let blankType = false;
+      const swallowed = SWALLOWED_NEXT_ROW_RE.exec(descriptionRaw);
+      if (
+        swallowed && index !== null && Number(swallowed[6]) === index + 1
+        && (!swallowed[2] || !swallowed[3])
+        // A missing TYPE is only trusted when the description ends cleanly
+        // (a "(TICKER)" or "See Endnote"): a trailing stray word is a garbled
+        // OCR type ("Salo"), which must stay a dropped row the completeness
+        // gate reports, not become a row with the garble in its name.
+        && (swallowed[2] || /(?:\)|See Endnote)\s*$/i.test(swallowed[1]))
+      ) {
+        const descStart = m.index + matchText.indexOf(descriptionRaw);
+        const nextRowStart = descStart + swallowed[0].lastIndexOf(swallowed[6]);
+        matchText = [String(index), swallowed[1], swallowed[2], swallowed[3], swallowed[4], swallowed[5]]
+          .filter(Boolean).join(' ');
+        descriptionRaw = swallowed[1];
+        blankType = !swallowed[2];
+        typeWord = swallowed[2] ?? '';
+        dateRaw = swallowed[3] ?? '';
+        notification = swallowed[4];
+        amountRaw = swallowed[5];
+        ROW_RE.lastIndex = nextRowStart;
+      }
       if (index !== null) rowIndexes.push(index);
       const description = descriptionRaw.trim();
       const tickerMatch = TICKER_SUFFIX_RE.exec(description);
       const ticker = tickerMatch ? normalizeTicker(tickerMatch[1]) : null;
       const assetName = (ticker ? description.replace(TICKER_SUFFIX_RE, '') : description).trim() || '(unknown)';
-      const txType = TX_TYPE_MAP[typeWord.toLowerCase()] ?? 'B';
+      const txType = blankType ? ('' as TxType) : (TX_TYPE_MAP[typeWord.toLowerCase()] ?? 'B');
       const txDate = toIsoDate(dateRaw);
       const { min, max } = parseAmountRange(amountRaw);
       const hasDate = /^\d{4}-\d{2}-\d{2}$/.test(txDate);
@@ -629,7 +668,7 @@ export function scanOgeRows(text: string): OgeRowScan {
       // match, so every row here already has the four core fields; the only
       // thing that can still be "incomplete" is a date/amount that matched the
       // regex shape but failed to parse cleanly (e.g. an out-of-range date).
-      const confidence = hasDate && hasAmount ? COMPLETE_ROW_CONFIDENCE : INCOMPLETE_ROW_CONFIDENCE;
+      const confidence = hasDate && hasAmount && !blankType ? COMPLETE_ROW_CONFIDENCE : INCOMPLETE_ROW_CONFIDENCE;
 
       rows.push({
         index,

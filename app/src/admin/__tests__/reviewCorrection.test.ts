@@ -330,6 +330,32 @@ describe('POST /review/:docId — republish never re-sends', () => {
     expect(review).toMatchObject({ resolved: 1, resolution_reason: 'admin_manual' });
   });
 
+  it('suppressDelivery writes the added rows\' outbox entries as suppressed, never pending', async () => {
+    const { db, d1 } = await seededDb();
+    const { status, body } = await post(d1, { decision: 'manual', reviewRevision: 3, edits: EDITS, suppressDelivery: true });
+    expect(status).toBe(200);
+    expect(body.republish).toMatchObject({ added: 1 });
+    const added = z.array(TxRow).length(1).parse(
+      live(db).filter((r) => !['tx-plexus', 'tx-badger'].includes(r.id)),
+    )[0];
+    const row = z.object({ status: z.string(), last_error: z.string().nullable() }).parse(
+      db.prepare("SELECT status, last_error FROM delivery_outbox WHERE tx_id = ? AND event_kind = 'trade.new'").get(added.id),
+    );
+    expect(row.status).toBe('suppressed');
+    expect(row.last_error).toContain('alerts suppressed');
+    // Nothing is left for the flusher to send.
+    expect(z.object({ n: z.number() }).parse(
+      db.prepare("SELECT COUNT(*) AS n FROM delivery_outbox WHERE status IN ('pending', 'enqueued')").get(),
+    ).n).toBe(0);
+  });
+
+  it('rejects a non-boolean suppressDelivery instead of ignoring it', async () => {
+    const { d1 } = await seededDb();
+    const { status, body } = await post(d1, { decision: 'manual', reviewRevision: 3, edits: EDITS, suppressDelivery: 'yes' });
+    expect(status).toBe(400);
+    expect(body.error).toContain('suppressDelivery must be a boolean');
+  });
+
   it('Unpublish then republish: retracted rows take new cursors, never-retracted identical rows keep theirs', async () => {
     const { db, d1 } = await seededDb();
     db.prepare('DELETE FROM delivery_outbox').run();

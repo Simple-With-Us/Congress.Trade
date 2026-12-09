@@ -687,3 +687,41 @@ describe('blank AMOUNT cell', () => {
     expect(rows[0]).toMatchObject({ amountMin: 1001 });
   });
 });
+
+describe('blank TYPE or DATE cell and the Over $50,000,000 bracket', () => {
+  const HEADER = '# DESCRIPTION TYPE DATE NOTIFICATION RECEIVED OVER 30 DAYS AGO AMOUNT';
+  const text = [
+    'Transactions',
+    HEADER,
+    '35 Bank Co (BK) Sale 01/30/2026 No $1,001 - $15,000',
+    '36 BlackRock, Inc. (BLK) 01/30/2026 No $1,001 - $15,000',
+    '37 Broadridge Financial Solutions, Inc. (BR) Sale 01/30/2026 No $1,001 - $15,000',
+    '38 Cigna Corp. (CI) Sale No $1,001 - $15,000',
+    '39 Cincinnati Financial Corp. (CINF) Sale 01/30/2026 No $1,001 - $15,000',
+    '40 Big Holdings, LLC See Endnote Sale 10/06/2025 No Over $50,000,000',
+    '41 Tangible Benefits, LLC See Endnote Sale 10/06/2025 No $250,001 - $500,000',
+  ].join(' ');
+
+  it('keeps every numbered row and leaves the blank field blank', () => {
+    const rows = parseOgeTransactionRows(text);
+    expect(rows.map((r) => r.rawText.split(' ')[0])).toEqual(['35', '36', '37', '38', '39', '40', '41']);
+    expect(rows[1]).toMatchObject({ assetName: 'BlackRock, Inc.', ticker: 'BLK', txType: '', txDate: '2026-01-30', amountMin: 1001 });
+    expect(rows[2]).toMatchObject({ assetName: 'Broadridge Financial Solutions, Inc.', txType: 'S', txDate: '2026-01-30' });
+    expect(rows[3]).toMatchObject({ assetName: 'Cigna Corp.', txType: 'S', txDate: null, amountMin: 1001 });
+    expect(rows[4]).toMatchObject({ assetName: 'Cincinnati Financial Corp.', txDate: '2026-01-30' });
+  });
+
+  it('holds the blank rows below publish confidence and passes complete rows', () => {
+    const rows = parseOgeTransactionRows(text);
+    expect(rows[1].confidence).toBeLessThan(0.9);
+    expect(rows[3].confidence).toBeLessThan(0.9);
+    expect(rows[0].confidence).toBeGreaterThanOrEqual(0.9);
+    expect(rows[2].confidence).toBeGreaterThanOrEqual(0.9);
+  });
+
+  it('reads Over $50,000,000 as the open top bracket without swallowing the next row', () => {
+    const rows = parseOgeTransactionRows(text);
+    expect(rows[5]).toMatchObject({ amountMin: 50000001, amountMax: null });
+    expect(rows[6]).toMatchObject({ amountMin: 250001, amountMax: 500000 });
+  });
+});
