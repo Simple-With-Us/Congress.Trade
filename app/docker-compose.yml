@@ -91,7 +91,11 @@ services:
     # Deliberately no `env_file: - .env` here (unlike congress-app): this is
     # a low-trust admin-UI sidecar with no functional need for the rest of
     # congress-app's secrets, so it gets only the INFISICAL_APP_* bootstrap
-    # identity + INFISICAL_ENV the entrypoint's `infisical run` call needs.
+    # credential + INFISICAL_ENV the entrypoint's `infisical run` call needs.
+    # The bootstrap credential is the scoped service token
+    # (INFISICAL_APP_TOKEN, with INFISICAL_TOKEN as its generic CLI binding
+    # name) once one is bound at the service-token swap; until then the
+    # legacy INFISICAL_APP_CLIENT_ID/SECRET pair below keeps working.
     #
     # OWNER ACTION AFTER THIS DEPLOYS: delete SQLITE_WEB_PASSWORD from
     # Coolify's env for this app -- Infisical is now the sole source. Do NOT
@@ -102,6 +106,8 @@ services:
     environment:
       - INFISICAL_APP_CLIENT_ID=${INFISICAL_APP_CLIENT_ID}
       - INFISICAL_APP_CLIENT_SECRET=${INFISICAL_APP_CLIENT_SECRET}
+      - INFISICAL_APP_TOKEN=${INFISICAL_APP_TOKEN}
+      - INFISICAL_TOKEN=${INFISICAL_TOKEN}
       - INFISICAL_APP_PROJECT_ID=${INFISICAL_APP_PROJECT_ID}
       - INFISICAL_ENV=${INFISICAL_ENV}
     healthcheck:
