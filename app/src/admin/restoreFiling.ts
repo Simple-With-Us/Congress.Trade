@@ -19,6 +19,7 @@
 import { rawKeyFor } from '../ingestion/fetcher.ts';
 import { preclassifyDocKind } from '../ingestion/watcher.ts';
 import { get, run } from '../shared/db.ts';
+import { trackedFetch } from '../shared/thirdPartyTelemetry.ts';
 import type { Env } from '../shared/types.ts';
 
 /** Hosts whose documents are official disclosure sources. */
@@ -79,7 +80,12 @@ export async function restoreFiling(
 
   let res: Response;
   try {
-    res = await fetchImpl(url.toString(), { redirect: 'manual' });
+    res = await trackedFetch(
+      url.toString(),
+      { redirect: 'manual' },
+      { service: 'filing-discovery', operation: 'restore-filing-source', dynamicTarget: 'filing-source' },
+      fetchImpl,
+    );
   } catch (err) {
     return { status: 502, body: { error: `source fetch failed: ${(err as Error).message}` } };
   }
