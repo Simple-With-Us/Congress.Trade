@@ -1,4 +1,10 @@
-"""Resolve ADMIN_TOKEN from env or Infisical (prod app project)."""
+"""Resolve ADMIN_TOKEN from env or Infisical (prod app project).
+
+Auth: a bound scoped service token (INFISICAL_APP_TOKEN, or the generic
+INFISICAL_TOKEN binding) is presented directly as the bearer and no login
+exchange happens.  With no token bound, the legacy universal-auth login
+below runs exactly as before.
+"""
 from __future__ import annotations
 
 import json
@@ -25,6 +31,12 @@ def infisical_environment_name() -> str:
     )
 
 
+def _service_token() -> str:
+    return (
+        os.getenv("INFISICAL_APP_TOKEN") or os.getenv("INFISICAL_TOKEN") or ""
+    ).strip()
+
+
 def _bootstrap_credentials() -> Tuple[str, str, str]:
     client_id = (
         os.getenv("INFISICAL_APP_CLIENT_ID") or os.getenv("INFISICAL_CLIENT_ID") or ""
@@ -35,7 +47,8 @@ def _bootstrap_credentials() -> Tuple[str, str, str]:
     project_id = (os.getenv("INFISICAL_APP_PROJECT_ID") or "").strip()
     if not client_id or not client_secret or not project_id:
         raise RuntimeError(
-            "Infisical bootstrap incomplete: need INFISICAL_APP_CLIENT_ID, "
+            "Infisical bootstrap incomplete: need INFISICAL_APP_TOKEN (or "
+            "INFISICAL_TOKEN), or INFISICAL_APP_CLIENT_ID, "
             "INFISICAL_APP_CLIENT_SECRET, and INFISICAL_APP_PROJECT_ID"
         )
     return client_id, client_secret, project_id
@@ -110,20 +123,33 @@ def _secret_entries(payload: Any) -> List[Tuple[str, str]]:
 
 
 def fetch_secret_from_infisical(secret_key: str) -> str:
-    """Fetch one secret from the CT app Infisical project (universal auth)."""
-    client_id, client_secret, project_id = _bootstrap_credentials()
+    """Fetch one secret from the CT app Infisical project.
+
+    A bound service token is presented directly as the bearer (no login);
+    otherwise the universal-auth login below runs as before.
+    """
     base = _base_url()
     inf_env = infisical_environment_name()
     secret_path = _secret_path()
 
-    auth_body = _http_json(
-        f"{base}/api/v1/auth/universal-auth/login",
-        method="POST",
-        body={"clientId": client_id, "clientSecret": client_secret},
-    )
-    token = auth_body.get("accessToken") or auth_body.get("token")
-    if not isinstance(token, str) or not token.strip():
-        raise RuntimeError("Infisical universal-auth login returned no access token")
+    token = _service_token()
+    if token:
+        project_id = (os.getenv("INFISICAL_APP_PROJECT_ID") or "").strip()
+        if not project_id:
+            raise RuntimeError(
+                "Infisical bootstrap incomplete: INFISICAL_APP_TOKEN is set "
+                "but INFISICAL_APP_PROJECT_ID is missing"
+            )
+    else:
+        client_id, client_secret, project_id = _bootstrap_credentials()
+        auth_body = _http_json(
+            f"{base}/api/v1/auth/universal-auth/login",
+            method="POST",
+            body={"clientId": client_id, "clientSecret": client_secret},
+        )
+        token = auth_body.get("accessToken") or auth_body.get("token")
+        if not isinstance(token, str) or not token.strip():
+            raise RuntimeError("Infisical universal-auth login returned no access token")
 
     params = urllib.parse.urlencode(
         {
