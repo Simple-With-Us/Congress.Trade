@@ -12,8 +12,13 @@
 # Secrets: the 5 LITESTREAM_S3_* values (bucket/endpoint/region/access-key-id/
 # secret-access-key) live in the same Infisical project the Deno app already
 # reads from in-process (congress-trade prod — see src/secrets/infisical.ts), using
-# the SAME bootstrap identity (INFISICAL_APP_CLIENT_ID/SECRET) already present
-# as a Coolify env var for this service. Litestream is an external binary, not
+# the SAME bootstrap credential already present as a Coolify env var for this
+# service: the scoped service token (INFISICAL_APP_TOKEN, or the generic
+# INFISICAL_TOKEN binding) when one is bound, otherwise the legacy
+# INFISICAL_APP_CLIENT_ID/SECRET universal-auth identity.  When a service
+# token is bound it is presented to the Infisical CLI via INFISICAL_TOKEN
+# directly and the universal-auth login below is skipped entirely.
+# Litestream is an external binary, not
 # part of the Deno process, so it needs real OS env vars before it starts;
 # this script fetches ONLY those 5 keys via the infisical CLI and exports them
 # — it does not touch, wrap, or change the app's own in-process secret
@@ -61,31 +66,42 @@ litestream_enabled=false
 # look broken until a restore was needed.
 BOOTSTRAP_CLIENT_ID="${INFISICAL_APP_CLIENT_ID:-${INFISICAL_CLIENT_ID:-}}"
 BOOTSTRAP_CLIENT_SECRET="${INFISICAL_CLIENT_SECRET:-${INFISICAL_APP_CLIENT_SECRET:-}}"
+# Scoped service token for the app project (congress-trade prod, read + write
+# at swap time; this script only reads).  INFISICAL_TOKEN is the generic CLI
+# binding name and is accepted as the same app-project token.
+APP_SERVICE_TOKEN="${INFISICAL_APP_TOKEN:-${INFISICAL_TOKEN:-}}"
 
-if [[ -z "${BOOTSTRAP_CLIENT_ID}" || -z "${BOOTSTRAP_CLIENT_SECRET}" ]]; then
-  log "no Infisical bootstrap identity (INFISICAL_APP_CLIENT_ID/SECRET or INFISICAL_CLIENT_ID/SECRET) — running without Litestream (expected for local/preview)."
+if [[ -z "${APP_SERVICE_TOKEN}" && ( -z "${BOOTSTRAP_CLIENT_ID}" || -z "${BOOTSTRAP_CLIENT_SECRET}" ) ]]; then
+  log "no Infisical bootstrap credential (INFISICAL_APP_TOKEN/INFISICAL_TOKEN, or INFISICAL_APP_CLIENT_ID/SECRET or INFISICAL_CLIENT_ID/SECRET) — running without Litestream (expected for local/preview)."
 elif ! command -v infisical >/dev/null 2>&1; then
   log "ERROR-LEVEL WARNING: infisical CLI missing from the image — THE DATABASE IS NOT BEING BACKED UP. Starting the app anyway (uptime over backup); rebuild the image to restore replication."
 elif [[ ! -x "${LITESTREAM_BIN}" ]]; then
   log "ERROR-LEVEL WARNING: litestream binary missing at ${LITESTREAM_BIN} — THE DATABASE IS NOT BEING BACKED UP. Starting the app anyway (uptime over backup); the Dockerfile's 'test -x bin/litestream' should have caught this at build time."
 else
-  # Mint a short-lived token from the app's existing bootstrap identity. Do
-  # Bound the login with GNU timeout when the image ships it; a minimal
-  # image without timeout must still attempt the login directly instead of
-  # failing both calls with 127 and silently disabling replication.
-  if command -v timeout >/dev/null 2>&1; then
-    LOGIN_BOUND=(timeout -s KILL 3s)
+  # Resolve the CLI bearer.  A bound service token is presented directly via
+  # INFISICAL_TOKEN and no login happens at all; only when no token is bound
+  # does the legacy path mint a short-lived token from the app's universal-auth
+  # bootstrap identity.  Do not log the token or any secret value at any point
+  # below.
+  if [[ -n "${APP_SERVICE_TOKEN}" ]]; then
+    TOKEN="${APP_SERVICE_TOKEN}"
   else
-    LOGIN_BOUND=()
+    # Bound the login with GNU timeout when the image ships it; a minimal
+    # image without timeout must still attempt the login directly instead of
+    # failing both calls with 127 and silently disabling replication.
+    if command -v timeout >/dev/null 2>&1; then
+      LOGIN_BOUND=(timeout -s KILL 3s)
+    else
+      LOGIN_BOUND=()
+    fi
+    TOKEN="$(
+      INFISICAL_UNIVERSAL_AUTH_CLIENT_ID="${BOOTSTRAP_CLIENT_ID}" \
+      INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET="${BOOTSTRAP_CLIENT_SECRET}" \
+      "${LOGIN_BOUND[@]}" infisical login --method=universal-auth --silent --plain 2>/dev/null || true
+    )"
   fi
-  # not log the token or any secret value at any point below.
-  TOKEN="$(
-    INFISICAL_UNIVERSAL_AUTH_CLIENT_ID="${BOOTSTRAP_CLIENT_ID}" \
-    INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET="${BOOTSTRAP_CLIENT_SECRET}" \
-    "${LOGIN_BOUND[@]}" infisical login --method=universal-auth --silent --plain 2>/dev/null || true
-  )"
   if [[ -z "${TOKEN}" ]]; then
-    log "WARNING: Infisical universal-auth login failed or timed out — running without Litestream."
+    log "WARNING: Infisical bootstrap failed (no service token, and universal-auth login failed or timed out) — running without Litestream."
   else
     # Fetch only the 5 keys Litestream needs. Capturing via command
     # substitution keeps the values out of any log stream; `infisical run`
