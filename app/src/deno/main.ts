@@ -6,7 +6,7 @@ import { DurableQueueAdapter } from './durableQueue.ts';
 import { honoApp } from '../index.ts';
 import { flushD1Budget } from '../shared/d1Budget.ts';
 import type { Env, QueueMessage } from '../shared/types.ts';
-import { resolveSecret, resolveSecrets, refreshSecrets } from '../secrets/infisical.ts';
+import { getMergedSecretValues, isServiceTokenMode, resolveSecret, resolveSecrets, refreshSecrets } from '../secrets/infisical.ts';
 import { initSettings, startSettingsRefresh, appSettings } from '../settings/settingsService.ts';
 import { resolveResidentialProxyUrl } from '../shared/proxyFetch.ts';
 import { resolveDenoCostProfile } from './costProfile.ts';
@@ -113,6 +113,30 @@ const secretEnv = {
 // defaults.  The 5s abort bounds a hung Infisical connection so Coolify boot
 // cannot stall forever on a fetch that never returns (OPS-1055, from PR #2962).
 await refreshSecrets(secretEnv, { signal: AbortSignal.timeout(5_000) });
+// Overlay the resolver's FULL merged cache (shared first, app wins) onto the
+// boot Env record.  Boot already did this selectively for the proxy, Turso,
+// Sentry, and Datadog values below; without the full overlay, every direct
+// `env.<KEY>` consumer keeps reading the synced Coolify copy, and removing
+// those copies at the service-token swap would break them.  The overlay
+// writes into both secretEnv and the cached environment record, so every
+// later buildEnv() call sees the Infisical values too.  In service-token
+// mode the resolver also defaults INFISICAL_ALLOW_ENV_FALLBACK off (see
+// envFallbackAllowed in secrets/infisical.ts); in universal-auth mode the
+// historical fallback default is unchanged, so this merge is safe on the
+// current route before any token exists.
+const mergedSecretValues = await getMergedSecretValues(secretEnv);
+let overlaidSecretCount = 0;
+for (const [key, value] of Object.entries(mergedSecretValues)) {
+  if ((secretEnv as unknown as Record<string, string>)[key] !== value) {
+    (secretEnv as unknown as Record<string, string>)[key] = value;
+    if (cachedEnvValues) cachedEnvValues[key] = value;
+    overlaidSecretCount += 1;
+  }
+}
+console.log(
+  `Infisical boot overlay applied (${overlaidSecretCount} merged value(s) onto the boot Env record; ` +
+    `auth mode: ${isServiceTokenMode(secretEnv) ? 'service-token' : 'universal-auth'})`,
+);
 const settings = await initSettings(secretEnv);
 startSettingsRefresh(secretEnv);
 // SIGHUP = on-demand settings reload (canonical "Reload settings" path).
@@ -171,7 +195,7 @@ const rawTursoToken = tursoTokenRes.value || Deno.env.get('TURSO_AUTH_TOKEN') ||
 const tursoToken = rawTursoToken.trim().replace(/^['"]+|['"]+$/g, '').trim();
 
 if (!tursoUrl || tursoUrl.includes('dummy-url')) {
-  console.warn("WARNING: TURSO_DATABASE_URL is missing after resolving secrets. The app is falling back to a dummy URL, which means database connections will fail. Ensure INFISICAL_APP_CLIENT_ID and INFISICAL_APP_CLIENT_SECRET are set in Coolify.");
+  console.warn("WARNING: TURSO_DATABASE_URL is missing after resolving secrets. The app is falling back to a dummy URL, which means database connections will fail. Ensure the Infisical bootstrap is set in Coolify (INFISICAL_APP_TOKEN, or INFISICAL_APP_CLIENT_ID and INFISICAL_APP_CLIENT_SECRET).");
 }
 
 // 3. Initialize Turso DB Shim.
