@@ -23,7 +23,7 @@ import {
 import { openMigratedD1, type SqliteDatabase } from '../../prices/__tests__/sqliteD1.ts';
 
 const app = buildAdminRouter();
-const AUTH = { Authorization: 'Bearer admin-secret', 'content-type': 'application/json' };
+const AUTH = { Authorization: 'Bearer test-token', 'content-type': 'application/json' };
 const DOC = 'E-2026-donald-j-trump-09-8-2026-278t';
 const DEPRECATED_AT = '2026-10-25T20:00:00.000Z';
 const OLDER_DEPRECATED_AT = '2026-09-30T20:00:00.000Z';
@@ -188,7 +188,7 @@ async function seededDb() {
 
 function env(d1: unknown) {
   return {
-    ADMIN_TOKEN: 'admin-secret',
+    ADMIN_TOKEN: 'test-token',
     DB: d1,
     DELIVERY_QUEUE: { send: async () => {}, sendBatch: async () => {} },
   } as never;
