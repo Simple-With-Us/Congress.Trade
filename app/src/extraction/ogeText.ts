@@ -97,7 +97,7 @@ const OCR_AMOUNT = `(?:${OCR_AMOUNT_TOKEN_SRC})`;
 // the local-OCR reader keeps it alongside the row for the park payload —
 // the two reads reconcile on type, date and amount only, see ogeLocalOcr.ts.
 const ROW_RE = new RegExp(
-  String.raw`(?<![\d,.])\d{1,5}[\.,:;]?\s+(.{1,200}?)\s+(Purchase|Sale|Exchange)\s+(\d{1,2}/\d{1,2}/\d{2,4})\s+(Yes|No)\s+(\$` +
+  String.raw`(?<![\d,.])\d{1,5}[\.,:;]?\s+(.{1,200}?)\s+(Purchase|Sale|Exchange)\s+(\d{1,2}/\d{1,2}/\d{2,4})\s+(Yes|No)\s+((?:Over\s+)?\$` +
     OCR_AMOUNT +
     String.raw`(?:\s*(?:-|–|—|−|•|·|to|\.(?=\s*\$))\s*\$?` +
     OCR_AMOUNT +

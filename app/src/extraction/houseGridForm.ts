@@ -84,8 +84,8 @@ export const AMOUNT_COLUMNS: readonly {
   { index: 16, letter: 'H', min: 5000001, max: 25000000 },
   { index: 17, letter: 'I', min: 25000001, max: 50000000 },
   { index: 18, letter: 'J', min: 50000001, max: null },
-  // K is printed on these grids and is not a canonical STOCK Act bracket.
-  { index: 19, letter: 'K', min: null, max: null },
+  // K is "Spouse/DC Over $1,000,000": open-ended, never given a ceiling.
+  { index: 19, letter: 'K', min: 1000001, max: null },
 ];
 
 /** NCC at or above this is a mark. Empty checkbox borders stay under it. */
@@ -137,7 +137,7 @@ export interface ColumnFit {
 }
 
 export type GridTypeReason = 'ok' | 'unmarked' | 'ambiguous';
-export type GridAmountReason = 'ok' | 'unmarked' | 'ambiguous' | 'column_k';
+export type GridAmountReason = 'ok' | 'unmarked' | 'ambiguous';
 
 export interface ClassifiedMarks {
   txType: TxType | null;
@@ -566,9 +566,7 @@ export function classifyMarkScores(scores: readonly number[]): ClassifiedMarks {
     const column = AMOUNT_COLUMNS.find((entry) => entry.index - 2 === amountHit.index);
     amountScore = amountHit.score;
     amountLetter = column?.letter ?? null;
-    if (column?.letter === 'K') {
-      amountReason = 'column_k';
-    } else if (column) {
+    if (column) {
       amountMin = column.min;
       amountMax = column.max;
       amountReason = 'ok';
@@ -1675,7 +1673,6 @@ function pageRows(page: HouseGridPageInput, dateContext: GridFormDateContext): {
     if (marks.typeReason === 'ambiguous') notes.push('transaction type marks were ambiguous');
     if (marks.amountReason === 'unmarked') notes.push('no amount box marked');
     if (marks.amountReason === 'ambiguous') notes.push('amount marks were ambiguous');
-    if (marks.amountReason === 'column_k') notes.push('amount column K marked');
     if (dates.repaired) notes.push('date digit repair applied');
     if (tradeDate && !dates.dateConfidenceOk) notes.push('date plausibility lowered confidence');
     const warnings: NonNullable<ParsedTx['extractionWarnings']> = [];

@@ -232,15 +232,16 @@ describe('classifyMarkScores', () => {
     expect(marks.typeReason).toBe('ambiguous');
   });
 
-  it('reads a partial sale as S and keeps column K off the canonical brackets', () => {
+  it('reads a partial sale as S and column K as the open Over $1,000,000 bracket', () => {
     const scores = new Array(18).fill(0.02);
     scores[TYPE_COLUMN.partial - 2] = 0.9;
     scores[19 - 2] = 0.88;
     const marks = classifyMarkScores(scores);
     expect(marks.txType).toBe('S');
     expect(marks.partial).toBe(true);
-    expect(marks.amountReason).toBe('column_k');
-    expect(marks.amountMin).toBeNull();
+    expect(marks.amountReason).toBe('ok');
+    expect(marks.amountMin).toBe(1000001);
+    expect(marks.amountMax).toBeNull();
   });
 });
 
