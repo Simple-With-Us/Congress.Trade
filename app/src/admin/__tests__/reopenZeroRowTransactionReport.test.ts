@@ -47,10 +47,10 @@ describe('POST /review/:docId/reopen-rejected on a zero-row verified_empty close
               review_revision = 2
         WHERE doc_id = ?`,
     ).bind(docId).run();
-    const env = { ADMIN_TOKEN: 'admin-secret', DB: d1 } as never;
+    const env = { ADMIN_TOKEN: 'test-token', DB: d1 } as never;
     const reopen = (body: unknown) => app.request(
       `/review/${docId}/reopen-rejected`,
-      { method: 'POST', headers: { Authorization: 'Bearer admin-secret', 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      { method: 'POST', headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
       env,
     );
     return { d1, fileDb, reopen };

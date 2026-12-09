@@ -3576,7 +3576,8 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
 
   // --- POST /review/:docId ------------------------------------------------
   // Body: { decision: 'confirm'|'reject'|'manual', reviewRevision, edits?: EditedTx[],
-  //         acknowledgeUnderTranscription?: boolean, acknowledgeStaleTxDate?: boolean }
+  //         acknowledgeUnderTranscription?: boolean, acknowledgeStaleTxDate?: boolean,
+  //         suppressDelivery?: boolean }
   //   confirm -> insert corrected transactions (source='primary'), mark review
   //              resolved, set filing persisted, enqueue delivery.dispatch each.
   //   manual  -> same as confirm but recorded as source='manual' — the admin
@@ -3707,6 +3708,14 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       return c.json({ error: 'acknowledgeStaleTxDate must be a boolean when present' }, 400);
     }
     const acknowledgeStaleTxDate = ackStaleParse.data === true;
+    // Backlog recovery of an old filing: record the rows without sending
+    // subscriber alerts (their outbox rows are written 'suppressed', never
+    // 'pending'), so a republish of old trades does not page subscribers.
+    const suppressParse = z.boolean().optional().safeParse(body.suppressDelivery);
+    if (!suppressParse.success) {
+      return c.json({ error: 'suppressDelivery must be a boolean when present' }, 400);
+    }
+    const suppressDelivery = suppressParse.data === true;
     if (rawEdits.length === 0) {
       return c.json(
         {
@@ -4088,7 +4097,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
         [
           `INSERT OR IGNORE INTO delivery_outbox
              (tx_id, status, attempts, available_at, last_error, created_at, updated_at)
-            SELECT id, 'pending', 0, ?, NULL, ?, ? FROM transactions
+            SELECT id, ?, 0, ?, ?, ?, ? FROM transactions
              WHERE doc_id = ? AND source = ? AND deprecated_at IS NULL
                AND row_key IN (SELECT value FROM json_each(?))
                AND id NOT IN (SELECT value FROM json_each(?))
@@ -4096,7 +4105,12 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
                  SELECT 1 FROM review_queue
                   WHERE doc_id = ? AND resolved = 0 AND review_revision = ?
                )`,
-          [nowIso, nowIso, nowIso, docId, source, rowKeysJson, revivedIdsJson, docId, reviewRevision],
+          [
+            suppressDelivery ? 'suppressed' : 'pending',
+            nowIso,
+            suppressDelivery ? 'backlog republish: old filing, subscriber alerts suppressed' : null,
+            nowIso, nowIso, docId, source, rowKeysJson, revivedIdsJson, docId, reviewRevision,
+          ],
         ],
         [
           `UPDATE filings SET ingest_status = ?
@@ -4178,7 +4192,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
     // when handed no ids and would claim unrelated filings' pending rows.
     const revivedSet = new Set(revivedIds);
     const deliveryIds = transactionIds.filter((id) => !revivedSet.has(id));
-    const delivery = deliveryIds.length === 0
+    const delivery = deliveryIds.length === 0 || suppressDelivery
       ? null
       : await flushDeliveryOutbox(c.env, {
         txIds: deliveryIds,
