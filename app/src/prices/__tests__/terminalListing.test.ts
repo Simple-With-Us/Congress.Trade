@@ -222,6 +222,61 @@ describe('terminal sweep and the stall clock', () => {
     expect(pendingCount()).toBe(1);
   });
 
+  it('does not terminalize a stale cached close ST has not been asked about since (ABM, ACB)', async () => {
+    seedFreshCorpus();
+    // A live ticker whose cached series froze 2026-07-31 and whose last ST
+    // check predates the date that close aged past 90 days.
+    seedTrade('t-abm', 'ABM');
+    seedSr('ABM', { latestPriceDate: '2026-07-31', priceCheckedAt: '2026-08-02T00:00:00.000Z' });
+    seedTrade('t-acb', 'ACB');
+    seedSr('ACB', { latestPriceDate: '2026-07-31', priceCheckedAt: null });
+    // A truly dead ticker ST re-checked long after its last close.
+    seedTrade('t-dead', 'DEAD');
+    seedSr('DEAD', { latestPriceDate: '2023-12-13', priceCheckedAt: hoursAgoIso(80) });
+
+    const swept = await markTerminalPeerPriceTickers(env, NOW);
+
+    expect(swept.marked).toBe(1);
+    expect(srRow('DEAD')?.price_unavailable).toBe(PRICE_UNAVAILABLE_TERMINAL);
+    expect(srRow('ABM')?.price_unavailable).toBe(0);
+    expect(srRow('ACB')?.price_unavailable).toBe(0);
+    // unconfirmed rows stay in the pending set so the refresh asks ST
+    expect(pendingCount()).toBe(2);
+  });
+
+  it('a check that errored confirms nothing', async () => {
+    seedFreshCorpus();
+    seedTrade('t-err', 'ERRD');
+    seedSr('ERRD', {
+      latestPriceDate: '2023-12-13',
+      priceCheckedAt: hoursAgoIso(2),
+      reason: 'st_fetch_error: PEER_HTTP_503',
+    });
+    seedTrade('t-stale', 'STLD');
+    seedSr('STLD', {
+      latestPriceDate: '2023-12-13',
+      priceCheckedAt: hoursAgoIso(2),
+      reason: 'st_peer_stale_hits:2',
+    });
+
+    const swept = await markTerminalPeerPriceTickers(env, NOW);
+
+    expect(swept.marked).toBe(0);
+    expect(srRow('ERRD')?.price_unavailable).toBe(0);
+    expect(srRow('STLD')?.price_unavailable).toBe(0);
+  });
+
+  it('the refresh itself still terminalizes a ticker when ST confirms the series ended', async () => {
+    seedFreshCorpus();
+    seedTrade('t-gone', 'GONE', '2022-01-05');
+    seedSr('GONE', { latestPriceDate: '2023-12-13', priceCheckedAt: null });
+    h.responses.set('GONE', [{ date: '2023-12-13', close: 10 }]);
+
+    await runPriceRefresh(env, { max: 10, maxPerMinute: 600 });
+
+    expect(srRow('GONE')?.price_unavailable).toBe(PRICE_UNAVAILABLE_TERMINAL);
+  });
+
   it('uses delisted when the ancient row is already a repeat not-found', async () => {
     seedFreshCorpus();
     seedTrade('t-dead', 'DEAD');

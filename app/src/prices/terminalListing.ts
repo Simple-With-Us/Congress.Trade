@@ -15,6 +15,9 @@ import { excludeCompetitorFixtureTransactionSql } from '../shared/competitorFixt
 import { isCurrentPriceFresh } from './staleness.ts';
 import {
   formatTerminalReason,
+  ST_FETCH_ERROR_REASON_PREFIX,
+  ST_PEER_STALE_HIT_PREFIX,
+  TERMINAL_LAST_TRADE_DAYS,
   isConfirmedNoLongerTradingDate,
   lastTradingDay,
   markTickerPriceUnavailable,
@@ -57,7 +60,17 @@ export function stTerminalTickersFromSql(): string {
 }
 
 /**
- * Mark tickers whose latest_price_date is older than the terminal cutoff.
+ * Mark tickers whose latest_price_date is older than the terminal cutoff AND
+ * whose last Socratic.Trade check happened after that date had already aged
+ * past the cutoff.  A stale cached close alone is not evidence of anything:
+ * it also describes a live ticker nobody has re-fetched since the price lane
+ * froze (2026-08-03), and the backlog publish put such tickers back in front
+ * of this sweep, which terminalized ~200 live names (ABM, ABX, ACB, ...) in
+ * one pass without ever asking ST.  Unconfirmed rows stay pending so the
+ * refresh asks ST, and that path marks a ticker terminal itself when ST
+ * confirms the series ended.  A check that errored (st_fetch_error / stale
+ * hit markers) confirms nothing.
+ *
  * Requires a fresh EOD corpus so a provider outage, which ages every ticker
  * together, does not terminalize the universe. Does not call Socratic.Trade.
  * Already-terminal rows are left alone, including their since-date.
@@ -73,6 +86,10 @@ export async function markTerminalPeerPriceTickers(
  WHERE sr.latest_price_date IS NOT NULL
    AND sr.latest_price_date < ?
    AND COALESCE(sr.price_unavailable, 0) <> ${PRICE_UNAVAILABLE_TERMINAL}
+   AND sr.price_checked_at IS NOT NULL
+   AND substr(sr.price_checked_at, 1, 10) >= date(sr.latest_price_date, '+${TERMINAL_LAST_TRADE_DAYS} days')
+   AND COALESCE(sr.price_unavailable_reason, '') NOT LIKE '${ST_FETCH_ERROR_REASON_PREFIX}%'
+   AND COALESCE(sr.price_unavailable_reason, '') NOT LIKE '${ST_PEER_STALE_HIT_PREFIX}%'
    AND EXISTS (
      SELECT 1 FROM transactions t
       WHERE t.ticker = sr.ticker
