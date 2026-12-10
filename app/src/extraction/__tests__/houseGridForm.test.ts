@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { hasHardFailureFlags, scoreFields } from '../normalizer.ts';
 import { shouldEnqueueAgreement } from '../extractRouting.ts';
@@ -15,6 +16,9 @@ import {
   expandOfficialPtrRules,
   fitColumnLines,
   fitOfficialPtrLines,
+  officialFitBeats,
+  orientGridPage,
+  rotateGrayQuarterTurns,
   cleanGridAssetName,
   ownerCodeFromCell,
   readOwnerCell,
@@ -210,6 +214,81 @@ describe('fitColumnLines', () => {
     expect(fitOfficialPtrLines(schedule)).toBeNull();
     const shrunk = OFFICIAL_PTR_TEMPLATE.map((value) => Math.round(value * 0.92));
     expect(fitOfficialPtrLines(shrunk)).toBeNull();
+  });
+});
+
+describe('orientGridPage', () => {
+  const rows = [{ y0: 300, y1: 360, owner: 'SP', asset: 'APPLE INC', txDate: '01/05/2021', notifDate: '01/06/2021', marks: [3] }];
+
+  it('leaves an upright official page untouched', () => {
+    const { image } = drawOfficial(rows);
+    const oriented = orientGridPage(image);
+    expect(oriented.turns).toBe(0);
+    expect(oriented.image).toBe(image);
+    expect(oriented.plan?.kind).toBe('official');
+  });
+
+  it('rotates quarter turns back and forth without loss', () => {
+    const { image } = drawOfficial(rows);
+    for (const turns of [1, 2, 3]) {
+      const there = rotateGrayQuarterTurns(image, turns);
+      expect(there.width === image.width).toBe(turns === 2);
+      expect(Buffer.from(rotateGrayQuarterTurns(there, 4 - turns).pixels).equals(Buffer.from(image.pixels))).toBe(true);
+    }
+  });
+
+  it.each([1, 2, 3])('recovers a page scanned %i clockwise quarter turns off upright', (scanTurns) => {
+    const { image } = drawOfficial(rows);
+    const scanned = rotateGrayQuarterTurns(image, scanTurns);
+    const oriented = orientGridPage(scanned);
+    expect(oriented.turns).toBe(4 - scanTurns);
+    expect(oriented.plan?.kind).toBe('official');
+    expect(oriented.image.width).toBe(image.width);
+    expect(Buffer.from(oriented.image.pixels).equals(Buffer.from(image.pixels))).toBe(true);
+  });
+
+  it('breaks an upright-versus-upside-down fit tie by hits, then by drift from the expected placement', () => {
+    const fit = (inliers: number, scale: number, offset: number) => ({
+      templateIndex: 0, scale, offset, xs: [], inliers, kind: 'official' as const,
+    });
+    expect(officialFitBeats(fit(19, 1.2, 40), fit(18, 1, 0), 1650)).toBe(true);
+    expect(officialFitBeats(fit(18, 1, 0), fit(19, 1, 0), 1650)).toBe(false);
+    expect(officialFitBeats(fit(18, 1.01, 3), fit(18, 1.12, 90), 1650)).toBe(true);
+    expect(officialFitBeats(fit(18, 1.12, 90), fit(18, 1.01, 3), 1650)).toBe(false);
+    // exact tie: the page stays as scanned
+    expect(officialFitBeats(fit(18, 1, 0), fit(18, 1, 0), 1650)).toBe(false);
+  });
+
+  it('turns the real scan upside down back upright (180 degrees)', () => {
+    const raw = gunzipSync(readFileSync(new URL('../__fixtures__/house-ptr-sideways-p1.pgm.gz', import.meta.url)));
+    const page = parsePgm(new Uint8Array(raw))!;
+    const upright = orientGridPage(page);
+    expect(upright.turns).toBe(3);
+    const upsideDown = rotateGrayQuarterTurns(upright.image, 2);
+    const oriented = orientGridPage(upsideDown);
+    expect(oriented.turns).toBe(2);
+    expect(oriented.plan?.kind).toBe('official');
+    expect(Buffer.from(oriented.image.pixels).equals(Buffer.from(upright.image.pixels))).toBe(true);
+  });
+
+  it('keeps a page with no official grid as scanned', () => {
+    const oriented = orientGridPage(blank(900, 1100));
+    expect(oriented.turns).toBe(0);
+    expect(oriented.plan).toBeNull();
+  });
+
+  it('turns a real sideways House scan (H-2015-9108101 p1, bilevel) upright', () => {
+    const raw = gunzipSync(readFileSync(new URL('../__fixtures__/house-ptr-sideways-p1.pgm.gz', import.meta.url)));
+    const page = parsePgm(new Uint8Array(raw));
+    expect(page).not.toBeNull();
+    // The scan is a portrait page holding a landscape form: only a quarter
+    // turn makes the printed rules fit the official template.
+    const oriented = orientGridPage(page!);
+    expect(oriented.turns).toBe(3);
+    expect(oriented.plan?.kind).toBe('official');
+    expect(oriented.plan?.scale).toBeGreaterThan(0.95);
+    expect(oriented.plan?.scale).toBeLessThan(1.05);
+    expect(oriented.image.width).toBe(page!.height);
   });
 });
 

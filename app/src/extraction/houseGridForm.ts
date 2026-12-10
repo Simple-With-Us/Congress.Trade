@@ -977,6 +977,82 @@ export function planHouseGridColumns(image: GrayImage): ColumnFit | null {
 }
 
 /**
+ * Rotate a gray image clockwise by `turns` quarter turns (0-3).
+ * Hand-delivered House paper filings are often scanned sideways or upside
+ * down, so the PDF page is a portrait image of a landscape form.
+ */
+export function rotateGrayQuarterTurns(image: GrayImage, turns: number): GrayImage {
+  const t = ((Math.trunc(turns) % 4) + 4) % 4;
+  if (t === 0) return image;
+  const { width: w, height: h, pixels: src } = image;
+  if (t === 2) {
+    const out = new Uint8Array(w * h);
+    for (let i = 0; i < src.length; i += 1) out[src.length - 1 - i] = src[i];
+    return { width: w, height: h, pixels: out };
+  }
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const v = src[y * w + x];
+      // clockwise: (x, y) -> (h - 1 - y, x) ; counter-clockwise: (x, y) -> (y, w - 1 - x)
+      if (t === 1) out[x * h + (h - 1 - y)] = v;
+      else out[(w - 1 - x) * h + y] = v;
+    }
+  }
+  return { width: h, height: w, pixels: out };
+}
+
+/**
+ * True when official-template fit `a` is a better explanation of the page than
+ * `b`: more template hits, or equal hits and less drift from the expected
+ * placement (scale 1, offset 0, relative to the page width).
+ */
+export function officialFitBeats(a: ColumnFit, b: ColumnFit, pageWidth: number): boolean {
+  if (a.inliers !== b.inliers) return a.inliers > b.inliers;
+  const drift = (fit: ColumnFit) => Math.abs(fit.scale - 1) + Math.abs(fit.offset) / Math.max(1, pageWidth);
+  return drift(a) < drift(b) - 1e-9;
+}
+
+/**
+ * Find the page rotation at which the printed official PTR column rules fit
+ * the known template (scale near 1.0).  A page that already fits upright is
+ * returned untouched (turns 0).  Otherwise every other quarter turn is tried
+ * and the turn with the most template hits wins.
+ *
+ * A sideways page still yields a loose "schedule" fit (its row rules look
+ * like column rules at about half scale), so "any plan exists" cannot tell
+ * the orientation; only the official-template fit can.  When no turn fits the
+ * official template (a schedule attachment or a cover page) the page is left
+ * as scanned with whatever plan it had.
+ *
+ * Geometry is used rather than Tesseract OSD: OSD needs separate language
+ * data and is unreliable on handwritten pages.
+ */
+export function orientGridPage(image: GrayImage): { turns: 0 | 1 | 2 | 3; image: GrayImage; plan: ColumnFit | null } {
+  const asScanned = planHouseGridColumns(image);
+  if (asScanned && asScanned.kind === 'official') {
+    // The column rules alone can fit an upside-down page as well as an upright
+    // one, so an official fit as scanned is not yet proof of orientation: the
+    // 180-degree turn must not fit the template better.  The better fit wins
+    // (more template hits, then the smaller drift from the expected scale and
+    // placement); an exact tie keeps the page as scanned.
+    const flipped = rotateGrayQuarterTurns(image, 2);
+    const flippedPlan = planHouseGridColumns(flipped);
+    if (flippedPlan && flippedPlan.kind === 'official' && officialFitBeats(flippedPlan, asScanned, image.width)) {
+      return { turns: 2, image: flipped, plan: flippedPlan };
+    }
+    return { turns: 0, image, plan: asScanned };
+  }
+  let best: { turns: 1 | 2 | 3; image: GrayImage; plan: ColumnFit } | null = null;
+  for (const turns of [1, 3, 2] as const) {
+    const rotated = rotateGrayQuarterTurns(image, turns);
+    const plan = planHouseGridColumns(rotated);
+    if (plan && plan.kind === 'official' && (!best || plan.inliers > best.plan.inliers)) best = { turns, image: rotated, plan };
+  }
+  return best ?? { turns: 0, image, plan: asScanned };
+}
+
+/**
  * Data-row bands from the amount-column rules.
  * A section title is a thick black bar. Thin rules are the row separators.
  * When the single-row pitch is visible, a gap of several pitches is filled

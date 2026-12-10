@@ -7,8 +7,9 @@
 
 import {
   layoutHouseGridRows,
-  planHouseGridColumns,
+  orientGridPage,
   readHouseGridForm,
+  rotateGrayQuarterTurns,
   shouldSkipHouseGridCover,
   type GrayImage,
   type HouseGridFormReader,
@@ -348,11 +349,16 @@ export function createDenoHouseGridReader(readerOptions: HouseGridReaderOptions 
         const pages = [];
         for (let i = 0; i < names.length; i += 1) {
           const raw = await Deno.readFile(`${dir}/${names[i]}`);
-          const image = parsePgm(raw);
-          if (!image) continue;
+          const scanned = parsePgm(raw);
+          if (!scanned) continue;
           const textName = names[i].replace(/^mark-/, 'text-');
-          const hi = parsePgm(await Deno.readFile(`${dir}/${textName}`));
-          const plan = planHouseGridColumns(image);
+          const scannedHi = parsePgm(await Deno.readFile(`${dir}/${textName}`));
+          // Paper filings are often scanned sideways or upside down. Turn the
+          // page upright before any rule, mark or text read.
+          const upright = orientGridPage(scanned);
+          const image = upright.image;
+          const plan = upright.plan;
+          const hi = scannedHi && upright.turns > 0 ? rotateGrayQuarterTurns(scannedHi, upright.turns) : scannedHi;
           const boxes: HouseGridOcrBox[] = [];
           if (hi && plan && plan.xs.length >= 10) {
             const factor = hi.width / image.width;
