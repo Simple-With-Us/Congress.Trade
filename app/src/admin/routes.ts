@@ -55,6 +55,7 @@ import { checkReadiness } from '../shared/readiness.ts';
 import { checkPipelineHealth } from '../shared/pipelineHealth.ts';
 import { HOUSE_ASSET_TYPE_NAMES } from '../shared/assetTypes.ts';
 import { setFilingFiler } from './setFilingFiler.ts';
+import { listPeerPriceState, PriceStateQuerySchema, resetTerminalPeerPrices, ResetTerminalBodySchema } from './peerPriceState.ts';
 import { listIngestionDecisions, recordIngestionDecision } from '../shared/ingestionDecisions.ts';
 import { activeWindow, effectiveInterval, getConfig, setConfig } from '../shared/config.ts';
 import { uuid } from '../shared/ids.ts';
@@ -11374,6 +11375,28 @@ async function recordScanReaderResult(
   // fundamentals_eod / analyst_consensus and recomputes per-trade
   // performance anchors for imported tickers. Idempotent. Authorized by the
   // full ADMIN_TOKEN/Access OR the scoped INGEST_TOKEN (this endpoint only).
+  // --- GET /securities/price-state, POST /securities/reset-terminal ---------
+  // Read the peer-price negative cache by stage and put wrongly "no longer
+  // trading" tickers back in the pending set (see peerPriceState.ts).
+  r.get('/securities/price-state', async (c) => {
+    const parsed = PriceStateQuerySchema.safeParse(c.req.query());
+    if (!parsed.success) return c.json({ error: 'invalid query' }, 400);
+    const rows = await listPeerPriceState(c.env, parsed.data);
+    return c.json({ count: rows.length, rows });
+  });
+
+  r.post('/securities/reset-terminal', async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'invalid JSON body' }, 400);
+    }
+    const parsed = ResetTerminalBodySchema.safeParse(body);
+    if (!parsed.success) return c.json({ error: 'body must be {"tickers": string[1..500]}' }, 400);
+    return c.json(await resetTerminalPeerPrices(c.env, parsed.data.tickers));
+  });
+
   r.post('/securities/:ticker/price-unavailable', async (c) => {
     const rawTicker = c.req.param('ticker');
     const ticker = typeof rawTicker === 'string' ? rawTicker.trim().toUpperCase() : '';
