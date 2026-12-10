@@ -80,11 +80,14 @@ function kvEnv() {
           this.params = params;
           return this;
         },
+        async all<T>() {
+          if (/SELECT f\.doc_id AS doc_id/i.test(sql)) {
+            return { results: [{ doc_id: 'H-2026-9116355' }] as T[], meta: {} };
+          }
+          return { results: [] as T[], meta: {} };
+        },
         async first<T>() {
           const source = String(this.params[0] ?? '');
-          if (/SELECT f\.doc_id AS doc_id/i.test(sql)) {
-            return { doc_id: 'H-2026-9116355' } as T;
-          }
           if (/COUNT\(\*\) AS n[\s\S]*scanned_pdf/i.test(sql) && /filings f/i.test(sql)) {
             return { n: 2 } as T;
           }

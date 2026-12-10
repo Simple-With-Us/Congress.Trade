@@ -29,7 +29,9 @@ export type IngestionDecisionAction =
    * Not a terminal reject: the same reason hid real rows on the Sep 8 Trump
    * filing.  Counted by the filing-skip alarm.
    */
-  | 'oge_text_unreadable';
+  | 'oge_text_unreadable'
+  /** A local/server scan-reader worker (local_mac / server_cpu) returned a result for a doc. */
+  | 'scan_reader_result';
 
 /** Ingestion-decision action for a parked unreadable executive 278-T. */
 export const OGE_TEXT_UNREADABLE_DECISION_ACTION = 'oge_text_unreadable' as const;

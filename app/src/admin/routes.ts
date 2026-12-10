@@ -7836,6 +7836,8 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
         // decisions table may lag in some local fixtures — park still lands.
       }
 
+      await recordScanReaderResult(c.env, docId, 'local_mac', workerId, 'parked_exhausted');
+
       // local_mac_1 is supplemental only.  After local exhaustion, hand the
       // doc to the hosted extraction path instead of leaving it parked.
       let hostedFallbackEnqueued = false;
@@ -7860,6 +7862,30 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       return c.json({ error: (err as Error).message }, 500);
     }
   });
+
+
+/**
+ * Append-only receipt that a scan-reader worker (Mac local_mac or Coolify
+ * server_cpu) returned a result for a doc.  The stall alert reads the newest
+ * receipt; the review-queue stamp is not usable for that because it lives on a
+ * row keyed by doc that later passes overwrite.
+ */
+async function recordScanReaderResult(
+  env: Env,
+  docId: string,
+  source: TxSource,
+  workerId: string,
+  outcome: string,
+): Promise<void> {
+  await recordIngestionDecision(env.DB, {
+    docId,
+    action: 'scan_reader_result',
+    source: 'pipeline',
+    actor: workerId,
+    reason: outcome,
+    payload: { worker: source, outcome },
+  });
+}
 
   // --- POST /ingest-local-vision ------------------------------------------
   // Receives extracted transactions from a local/server vision worker.
@@ -7922,6 +7948,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
         if (txSource === 'local_mac') {
           await stampLocalVisionSubmitted(c.env, docId);
         }
+        await recordScanReaderResult(c.env, docId, txSource, workerId, 'smaller_than_stored_review');
         return c.json({
           ok: true,
           docId,
@@ -7935,6 +7962,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       const noRows = body.noRows === true;
       if (noRows && parsedTx.length === 0 && txSource === 'local_mac') {
         await stampLocalVisionSubmitted(c.env, docId, 'nothing_to_report');
+        await recordScanReaderResult(c.env, docId, txSource, workerId, 'no_rows');
         return c.json({
           ok: true,
           docId,
@@ -7976,6 +8004,13 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       if (txSource === 'local_mac' && result.needsReview) {
         await stampLocalVisionSubmitted(c.env, docId);
       }
+      await recordScanReaderResult(
+        c.env,
+        docId,
+        txSource,
+        workerId,
+        result.published ? 'published' : result.needsReview ? 'needs_review' : 'processed',
+      );
 
       return c.json({
         ok: true,
