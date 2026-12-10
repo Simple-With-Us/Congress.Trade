@@ -91,12 +91,13 @@ describe('POST /review/:docId/reopen-rejected on a zero-row verified_empty close
     }
   });
 
-  it('fires the review_queue webhook on a normal reopen but not on a silent one, and audits the silent flag', async () => {
+  it('marks a silent reopen retroactive (no agent wake) but leaves a normal reopen live, and audits the silent flag', async () => {
     const loud = 'E-2025-tulsi-gabbard-05-21-2025-278t';
     const a = await setup(loud);
     try {
       expect((await a.reopen({ reviewRevision: 2 })).status).toBe(200);
       expect(notifySpy).toHaveBeenCalledTimes(1);
+      expect(notifySpy.mock.calls[0][1]).toMatchObject({ docId: loud, kind: 'reopen', retroactive: false });
     } finally {
       a.fileDb.close();
     }
@@ -107,12 +108,24 @@ describe('POST /review/:docId/reopen-rejected on a zero-row verified_empty close
       const res = await b.reopen({ reviewRevision: 2, silent: true });
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({ reopened: true, silent: true });
-      expect(notifySpy).not.toHaveBeenCalled();
+      expect(notifySpy).toHaveBeenCalledTimes(1);
+      expect(notifySpy.mock.calls[0][1]).toMatchObject({ docId: quiet, retroactive: true });
       const decision = await b.d1.prepare('SELECT payload FROM ingestion_decisions WHERE doc_id = ? AND action = ?')
         .bind(quiet, 'reopened_after_reject').first<{ payload: string }>();
-      expect(JSON.parse(decision?.payload ?? '{}')).toEqual({ silent: true, webhookSuppressed: true });
+      expect(JSON.parse(decision?.payload ?? '{}')).toEqual({ retroactive: true, silent: true, webhookSuppressed: true });
     } finally {
       b.fileDb.close();
+    }
+  });
+
+  it('treats suppressDelivery on a reopen as the same retroactive flag', async () => {
+    const docId = 'E-2025-tulsi-gabbard-08-21-2025-278t';
+    const { fileDb, reopen } = await setup(docId);
+    try {
+      expect((await reopen({ reviewRevision: 2, suppressDelivery: true })).status).toBe(200);
+      expect(notifySpy.mock.calls[0][1]).toMatchObject({ docId, retroactive: true });
+    } finally {
+      fileDb.close();
     }
   });
 

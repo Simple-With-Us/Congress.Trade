@@ -20,6 +20,7 @@
 import { rawKeyFor } from '../ingestion/fetcher.ts';
 import { preclassifyDocKind } from '../ingestion/watcher.ts';
 import { get, run } from '../shared/db.ts';
+import { recordIngestionDecision } from '../shared/ingestionDecisions.ts';
 import { trackedFetch } from '../shared/thirdPartyTelemetry.ts';
 import { z } from 'zod';
 import type { Env } from '../shared/types.ts';
@@ -209,5 +210,15 @@ export async function restoreFiling(
     await env.RAW_FILES.delete(key).catch(() => undefined);
     return { status: 500, body: { error: `filing insert failed: ${(err as Error).message}` } };
   }
-  return { status: 200, body: { restored: true, docId, chamber, filingType, rawObjectKey: key, bytes: bytes.byteLength } };
+  // A restore is always a retroactive backfill: it never notifies subscribers
+  // or any agent webhook, and the audit trail says so.
+  await recordIngestionDecision(env.DB, {
+    docId,
+    action: 'filing_restored',
+    source: 'admin',
+    reason: 'restored purged filing from its official source',
+    payload: { sourceUrl: url.toString(), filingType, retroactive: true, silent: true, webhookSuppressed: true },
+    createdAt: nowIso,
+  });
+  return { status: 200, body: { restored: true, silent: true, docId, chamber, filingType, rawObjectKey: key, bytes: bytes.byteLength } };
 }

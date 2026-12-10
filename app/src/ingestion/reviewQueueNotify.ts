@@ -40,6 +40,13 @@ export interface ReviewQueueNotifyInput {
   event?: PublisherWebhookEvent;
   /** Pipeline id for stall / recovery events (e.g. house_fetch_success). */
   pipeline?: string | null;
+  /**
+   * Retroactive fix or backfill of an old filing (admin bulk recovery).  The
+   * policy is: no subscriber alerts implies no agent wake either, so no
+   * target (Grok Bot or BotFleet) is called.  Normal live ingestion never
+   * sets this and keeps notifying exactly as before.
+   */
+  retroactive?: boolean;
 }
 
 interface PublisherWebhookTarget {
@@ -216,6 +223,10 @@ export async function notifyReviewQueuePublisher(
   const docId = docIdRaw || null;
 
   if (event === 'review_queue.entered' && !docId) return;
+  if (input.retroactive === true) {
+    console.info('review_queue notify skipped: retroactive fix/backfill (no subscriber alerts, no agent webhook)', docId ?? event);
+    return;
+  }
 
   try {
     const cfg = await loadPublisherConfig(env);

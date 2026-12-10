@@ -53,6 +53,8 @@ describe('restoreFiling', () => {
       chamber: 'house', filer_id: 'house-nj03-thomas-macarthur', filed_date: '2015-07-01',
       raw_object_key: 'raw/H-2015-20003329', ingest_status: 'needs_review', discovered_via: 'admin_restore',
     });
+    const audit = db.prepare("SELECT payload FROM ingestion_decisions WHERE doc_id = ? AND action = 'filing_restored'").get(DOC) as { payload: string } | undefined;
+    expect(JSON.parse(audit?.payload ?? '{}')).toMatchObject({ retroactive: true, webhookSuppressed: true });
   });
 
   it('refuses a doc the review queue never knew', async () => {
