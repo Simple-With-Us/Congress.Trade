@@ -73,6 +73,30 @@ describe('notifyReviewQueuePublisher', () => {
     expect(urls.sort()).toEqual(['https://bf.example/hook', 'https://gb.example/hook']);
   });
 
+  it('wakes no agent (neither BotFleet nor Grok Bot) for a retroactive fix, but still wakes both for a live doc', async () => {
+    const urls: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('dns-query')) {
+        const type = url.includes('type=AAAA') ? DNS_AAAA : DNS_A;
+        return new Response(type, { status: 200 });
+      }
+      urls.push(url);
+      return new Response('ok', { status: 202 });
+    });
+    const env = envWith({
+      REVIEW_QUEUE_PUBLISHER_WEBHOOK_URL: 'https://bf.example/hook',
+      REVIEW_QUEUE_PUBLISHER_WEBHOOK_URL_GB: 'https://gb.example/hook',
+    });
+
+    await notifyReviewQueuePublisher(env, { docId: 'H-2015-1', kind: 'reopen', retroactive: true }, { fetchImpl });
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    await notifyReviewQueuePublisher(env, { docId: 'H-2026-2', kind: 'insert' }, { fetchImpl });
+    await notifyReviewQueuePublisher(env, { docId: 'H-2026-3', kind: 'reopen', retroactive: false }, { fetchImpl });
+    expect(urls.sort()).toEqual(['https://bf.example/hook', 'https://bf.example/hook', 'https://gb.example/hook', 'https://gb.example/hook']);
+  });
+
   it('sends Authorization on GB webhook when REVIEW_QUEUE_PUBLISHER_WEBHOOK_AUTH_GB is set', async () => {
     const headersByUrl = new Map<string, Record<string, string>>();
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

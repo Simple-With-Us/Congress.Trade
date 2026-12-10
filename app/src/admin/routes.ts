@@ -326,6 +326,8 @@ import { executeAdminSchemaMigrations } from './schemaMigrationRunner.ts';
 import { ensurePeerImportSchemaColumns } from './ensurePeerSchema.ts';
 import { getQualityCrosscheck } from '../analytics/quality.ts';
 import { runFilingsHygiene } from '../ingestion/reviewStatusReconcile.ts';
+import { restoreFiling } from './restoreFiling.ts';
+import { readRetroactiveFlag, retroactiveAudit } from './retroactiveFlag.ts';
 import { backfillIngestFailureReviewQueue } from '../ingestion/ingestFailureReviewQueue.ts';
 import { notifyReviewQueuePublisher } from '../ingestion/reviewQueueNotify.ts';
 import {
@@ -4229,6 +4231,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
           deprecatedPredecessors,
           ocrNormalized: edits.filter((e) => e.cleaningNote).length,
           acknowledgedStaleTxDate: acknowledgeStaleTxDate,
+          ...(suppressDelivery ? { subscriberAlertsSuppressed: true, ...retroactiveAudit(true) } : {}),
           reviewCreatedAt: review.created_at,
           republish: correctionSummary(correctionPlan),
         },
@@ -4276,6 +4279,9 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
     if (!Number.isInteger(body.reviewRevision) || Number(body.reviewRevision) < 1) {
       return c.json({ error: 'reviewRevision must be a positive integer from the review queue item' }, 400);
     }
+    const flag = readRetroactiveFlag(body);
+    if (flag.error) return c.json({ error: flag.error }, 400);
+    const retroactive = flag.retroactive;
 
     let review: { resolved: number; review_revision: number; ingest_status: string | null } | null;
     try {
@@ -4355,6 +4361,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       reason: holdReason,
       kind: 'reopen',
       at: nowIso,
+      retroactive,
     });
 
     try {
@@ -4364,7 +4371,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
         source: 'admin',
         actor: adminActor(c),
         reason,
-        payload: { deprecatedTransactions: deprecated },
+        payload: { deprecatedTransactions: deprecated, ...retroactiveAudit(retroactive) },
         createdAt: nowIso,
       });
     } catch (err) {
@@ -4374,6 +4381,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
     return c.json({
       docId,
       unpublished: true,
+      silent: retroactive,
       deprecatedTransactions: deprecated,
       reason,
       reviewRevision: reviewRevision + 1,
@@ -4384,7 +4392,9 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
   // Reopen a terminal reject for manual extraction/confirm. Separate from
   // /unpublish, which targets previously published rows and currently returns
   // an opaque HTTP 500 for some rejected executive 278-Ts (e.g. Trump).
-  // Body: { reviewRevision: number, reason?: string }
+  // Body: { reviewRevision: number, reason?: string, silent?|retroactive?|suppressDelivery?: boolean }
+  // A retroactive fix (any of those flags true) skips every agent webhook
+  // (see readRetroactiveFlag); the choice is recorded in the audit receipt.
   r.post('/review/:docId/reopen-rejected', async (c) => {
     const docId = c.req.param('docId');
     let body: Record<string, unknown> = {};
@@ -4401,6 +4411,9 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
     if (!Number.isInteger(body.reviewRevision) || Number(body.reviewRevision) < 1) {
       return c.json({ error: 'reviewRevision must be a positive integer from the review queue item' }, 400);
     }
+    const flag = readRetroactiveFlag(body);
+    if (flag.error) return c.json({ error: flag.error }, 400);
+    const silent = flag.retroactive;
 
     let review: {
       resolved: number;
@@ -4477,6 +4490,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       reason: holdReason,
       kind: 'reopen',
       at: nowIso,
+      retroactive: silent,
     });
 
     try {
@@ -4486,7 +4500,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
         source: 'admin',
         actor: adminActor(c),
         reason,
-        payload: {},
+        payload: retroactiveAudit(silent),
         createdAt: nowIso,
       });
     } catch (err) {
@@ -4497,6 +4511,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       docId,
       reopened: true,
       reason,
+      silent,
       reviewRevision: reviewRevision + 1,
     });
   });
@@ -7574,6 +7589,22 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
   // residential egress does not re-hit primary sources (IP reputation +
   // consistency with the copy used for reviews).
   // PDF and HTML (and any other stored content-type) are returned as-is.
+  // --- POST /filings/:docId/restore ----------------------------------------
+  // Re-create a purged filing row plus its stored original from the official
+  // source, for a doc the review queue already knows (see restoreFiling.ts).
+  r.post('/filings/:docId/restore', async (c) => {
+    let body: unknown = {};
+    try {
+      const text = await c.req.text();
+      if (text) body = JSON.parse(text);
+    } catch {
+      return c.json({ error: 'invalid JSON body' }, 400);
+    }
+    // restoreFiling validates docId and body with strict schemas.
+    const result = await restoreFiling(c.env, c.req.param('docId'), body);
+    return c.json(result.body, result.status);
+  });
+
   r.get('/filings/:docId/raw', async (c) => {
     const docId = c.req.param('docId');
     if (!docId?.trim()) return c.json({ error: 'docId is required' }, 400);

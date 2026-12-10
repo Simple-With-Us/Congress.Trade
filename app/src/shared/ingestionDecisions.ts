@@ -4,6 +4,7 @@ import { uuid } from './ids.ts';
 export type IngestionDecisionAction =
   | 'auto_published'
   | 'review_opened'
+  | 'filing_restored'
   | 'confirmed'
   | 'manual'
   | 'rejected'
