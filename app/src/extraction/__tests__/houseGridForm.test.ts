@@ -16,6 +16,7 @@ import {
   expandOfficialPtrRules,
   fitColumnLines,
   fitOfficialPtrLines,
+  officialFitBeats,
   orientGridPage,
   rotateGrayQuarterTurns,
   cleanGridAssetName,
@@ -244,6 +245,30 @@ describe('orientGridPage', () => {
     expect(oriented.plan?.kind).toBe('official');
     expect(oriented.image.width).toBe(image.width);
     expect(Buffer.from(oriented.image.pixels).equals(Buffer.from(image.pixels))).toBe(true);
+  });
+
+  it('breaks an upright-versus-upside-down fit tie by hits, then by drift from the expected placement', () => {
+    const fit = (inliers: number, scale: number, offset: number) => ({
+      templateIndex: 0, scale, offset, xs: [], inliers, kind: 'official' as const,
+    });
+    expect(officialFitBeats(fit(19, 1.2, 40), fit(18, 1, 0), 1650)).toBe(true);
+    expect(officialFitBeats(fit(18, 1, 0), fit(19, 1, 0), 1650)).toBe(false);
+    expect(officialFitBeats(fit(18, 1.01, 3), fit(18, 1.12, 90), 1650)).toBe(true);
+    expect(officialFitBeats(fit(18, 1.12, 90), fit(18, 1.01, 3), 1650)).toBe(false);
+    // exact tie: the page stays as scanned
+    expect(officialFitBeats(fit(18, 1, 0), fit(18, 1, 0), 1650)).toBe(false);
+  });
+
+  it('turns the real scan upside down back upright (180 degrees)', () => {
+    const raw = gunzipSync(readFileSync(new URL('../__fixtures__/house-ptr-sideways-p1.pgm.gz', import.meta.url)));
+    const page = parsePgm(new Uint8Array(raw))!;
+    const upright = orientGridPage(page);
+    expect(upright.turns).toBe(3);
+    const upsideDown = rotateGrayQuarterTurns(upright.image, 2);
+    const oriented = orientGridPage(upsideDown);
+    expect(oriented.turns).toBe(2);
+    expect(oriented.plan?.kind).toBe('official');
+    expect(Buffer.from(oriented.image.pixels).equals(Buffer.from(upright.image.pixels))).toBe(true);
   });
 
   it('keeps a page with no official grid as scanned', () => {

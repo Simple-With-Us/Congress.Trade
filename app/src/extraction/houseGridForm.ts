@@ -1003,6 +1003,17 @@ export function rotateGrayQuarterTurns(image: GrayImage, turns: number): GrayIma
 }
 
 /**
+ * True when official-template fit `a` is a better explanation of the page than
+ * `b`: more template hits, or equal hits and less drift from the expected
+ * placement (scale 1, offset 0, relative to the page width).
+ */
+export function officialFitBeats(a: ColumnFit, b: ColumnFit, pageWidth: number): boolean {
+  if (a.inliers !== b.inliers) return a.inliers > b.inliers;
+  const drift = (fit: ColumnFit) => Math.abs(fit.scale - 1) + Math.abs(fit.offset) / Math.max(1, pageWidth);
+  return drift(a) < drift(b) - 1e-9;
+}
+
+/**
  * Find the page rotation at which the printed official PTR column rules fit
  * the known template (scale near 1.0).  A page that already fits upright is
  * returned untouched (turns 0).  Otherwise every other quarter turn is tried
@@ -1019,7 +1030,19 @@ export function rotateGrayQuarterTurns(image: GrayImage, turns: number): GrayIma
  */
 export function orientGridPage(image: GrayImage): { turns: 0 | 1 | 2 | 3; image: GrayImage; plan: ColumnFit | null } {
   const asScanned = planHouseGridColumns(image);
-  if (asScanned && asScanned.kind === 'official') return { turns: 0, image, plan: asScanned };
+  if (asScanned && asScanned.kind === 'official') {
+    // The column rules alone can fit an upside-down page as well as an upright
+    // one, so an official fit as scanned is not yet proof of orientation: the
+    // 180-degree turn must not fit the template better.  The better fit wins
+    // (more template hits, then the smaller drift from the expected scale and
+    // placement); an exact tie keeps the page as scanned.
+    const flipped = rotateGrayQuarterTurns(image, 2);
+    const flippedPlan = planHouseGridColumns(flipped);
+    if (flippedPlan && flippedPlan.kind === 'official' && officialFitBeats(flippedPlan, asScanned, image.width)) {
+      return { turns: 2, image: flipped, plan: flippedPlan };
+    }
+    return { turns: 0, image, plan: asScanned };
+  }
   let best: { turns: 1 | 2 | 3; image: GrayImage; plan: ColumnFit } | null = null;
   for (const turns of [1, 3, 2] as const) {
     const rotated = rotateGrayQuarterTurns(image, turns);
