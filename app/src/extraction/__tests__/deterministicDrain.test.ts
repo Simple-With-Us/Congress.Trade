@@ -163,6 +163,18 @@ describe('maybeRunDeterministicReviewDrain', () => {
     expect(r.stillReview).toBe(0);
   });
 
+  it('never auto-publishes an item an admin reopened or unpublished for a manual publish', async () => {
+    const { env } = makeEnv([
+      { doc_id: 'H-2021-20018427', raw_object_key: 'raw/a.pdf', doc_kind: 'text_pdf', extractor: 'textPdf', reason: 'reopened_after_reject: backlog recovery', payload: JSON.stringify({ transactions: [{ assetName: 'X', txDate: '2021-01-01' }] }) },
+      { doc_id: 'H-2021-2', raw_object_key: 'raw/b.pdf', doc_kind: 'text_pdf', extractor: 'textPdf', reason: 'unpublished: wrong member' },
+    ]);
+    const r = await maybeRunDeterministicReviewDrain(env, { limit: 5 });
+    expect(mocks.extractAndNormalize).not.toHaveBeenCalled();
+    expect(mocks.normalize).not.toHaveBeenCalled();
+    expect(r.skipped).toBe(2);
+    expect(r.published).toBe(0);
+  });
+
   it('skips attempt-capped cascade disagreements instead of re-extracting every minute', async () => {
     const { env } = makeEnv([
       {

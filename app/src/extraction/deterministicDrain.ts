@@ -79,6 +79,17 @@ function payloadToParsedTx(row: Record<string, unknown>): ParsedTx {
   };
 }
 
+/**
+ * An admin reopen-rejected or unpublish leaves the item open only so a human
+ * can publish rows read from the official document.  Observed 2026-12-10
+ * (H-2021-20018427): the drain auto-published the old rejected payload one
+ * second after the reopen, before the admin publish landed.
+ */
+export function isAdminManualHold(reason: string | null | undefined): boolean {
+  const r = (reason ?? '').trim();
+  return r.startsWith('reopened_after_reject:') || r.startsWith('unpublished:');
+}
+
 async function tryPublishStoredPayload(
   env: Env,
   row: {
@@ -202,6 +213,10 @@ export async function maybeRunDeterministicReviewDrain(
             AND COALESCE(rq.agreement_attempts, 0) >= ${DEFAULT_AGREEMENT_ATTEMPT_CAP}
           )
           AND LOWER(COALESCE(f.doc_kind, '')) <> 'scanned_pdf'
+          -- An admin reopen/unpublish holds the item for a human publish; the
+          -- drain must not race it with the old stored or re-extracted rows.
+          AND COALESCE(rq.reason, '') NOT LIKE 'reopened_after_reject:%'
+          AND COALESCE(rq.reason, '') NOT LIKE 'unpublished:%'
           AND (
             LOWER(COALESCE(f.doc_kind, '')) IN ('text_pdf', 'senate_html', 'oge_html', 'oge_text')
             OR (
@@ -247,6 +262,10 @@ export async function maybeRunDeterministicReviewDrain(
       (row.reason ?? '').trim() === 'agreement_cascade_unresolved'
       && (Number(row.agreement_attempts) || 0) >= DEFAULT_AGREEMENT_ATTEMPT_CAP
     ) {
+      out.skipped++;
+      continue;
+    }
+    if (isAdminManualHold(row.reason)) {
       out.skipped++;
       continue;
     }
