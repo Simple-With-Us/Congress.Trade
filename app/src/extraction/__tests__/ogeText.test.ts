@@ -725,3 +725,19 @@ describe('blank TYPE or DATE cell and the Over $50,000,000 bracket', () => {
     expect(rows[6]).toMatchObject({ amountMin: 250001, amountMax: 500000 });
   });
 });
+
+describe('Over $1,000,000 278-T row', () => {
+  const HEADER = '# DESCRIPTION TYPE DATE NOTIFICATION RECEIVED OVER 30 DAYS AGO AMOUNT';
+  const text = [
+    HEADER,
+    '1 Angleton Independent School District, TX, bond Sale 03/17/2025 Yes Over $1,000,000',
+    '2 Acme Corp (ACME) Sale 03/17/2025 No $1,001 - $15,000',
+  ].join(' ');
+
+  it('reads the open bracket without a ceiling and keeps the next row', () => {
+    const rows = parseOgeTransactionRows(text);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ amountMin: 1000001, amountMax: null, txDate: '2025-03-17' });
+    expect(rows[1]).toMatchObject({ ticker: 'ACME', amountMin: 1001, amountMax: 15000 });
+  });
+});

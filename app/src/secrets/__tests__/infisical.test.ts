@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../../shared/types.ts';
 import {
   deleteSecret,
+  getMergedSecretValues,
   INFISICAL_KV_CACHE_MAX_BYTES,
+  isServiceTokenMode,
   readSourceSecrets,
   refreshSecrets,
   resolveSecret,
@@ -679,5 +681,130 @@ describe('Infisical runtime secret resolver', () => {
       secretPath: '/',
       type: 'shared',
     });
+  });
+});
+
+const appServiceToken = 'app-service-token';
+const sharedServiceToken = 'shared-service-token';
+const appTokenField = ['INFISICAL', 'APP', 'TOKEN'].join('_') as keyof Env;
+const sharedTokenField = ['INFISICAL', 'SHARED', 'TOKEN'].join('_') as keyof Env;
+
+describe('Infisical service-token mode', () => {
+  function tokenEnv(extra: Partial<Env> = {}): Env {
+    return env({
+      INFISICAL_APP_CLIENT_ID: '',
+      INFISICAL_APP_CLIENT_SECRET: '',
+      INFISICAL_SHARED_CLIENT_ID: '',
+      INFISICAL_SHARED_CLIENT_SECRET: '',
+      [appTokenField]: appServiceToken,
+      [sharedTokenField]: sharedServiceToken,
+      ...extra,
+    });
+  }
+
+  function stubTokenInfisical(calls: Array<{ url: string; authorization: string }>) {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/v1/auth/universal-auth/login')) {
+        return Response.json({ accessToken: 'login-token-must-not-be-used' });
+      }
+      if (url.includes('/api/v3/secrets/raw')) {
+        const authorization = new Headers(init?.headers).get('authorization') ?? '';
+        calls.push({ url, authorization });
+        const workspaceId = new URL(url).searchParams.get('workspaceId');
+        return Response.json({
+          secrets:
+            workspaceId === 'shared-project'
+              ? [
+                  { secretKey: 'FMP_API_KEY', secretValue: 'shared-fmp' },
+                  { secretKey: 'MASSIVE_API_KEY', secretValue: 'shared-massive' },
+                ]
+              : [{ secretKey: 'FMP_API_KEY', secretValue: 'app-fmp' }],
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('presents each source service token directly as the bearer, with no login call', async () => {
+    const calls: Array<{ url: string; authorization: string }> = [];
+    const fetchMock = stubTokenInfisical(calls);
+    const e = tokenEnv({ INFISICAL_APP_PROJECT_ID: 'app-project-token-mode' });
+
+    expect(isServiceTokenMode(e)).toBe(true);
+    await refreshSecrets(e);
+
+    expect(
+      fetchMock.mock.calls.some(([url]) => url.endsWith('/api/v1/auth/universal-auth/login')),
+    ).toBe(false);
+    const byWorkspace = new Map(
+      calls.map((call) => [new URL(call.url).searchParams.get('workspaceId'), call.authorization]),
+    );
+    expect(byWorkspace.get('app-project-token-mode')).toBe(`Bearer ${appServiceToken}`);
+    expect(byWorkspace.get('shared-project')).toBe(`Bearer ${sharedServiceToken}`);
+    expect(await resolveSecret(e, 'FMP_API_KEY')).toEqual({ value: 'app-fmp', source: 'infisical' });
+    expect(await resolveSecret(e, 'MASSIVE_API_KEY')).toEqual({
+      value: 'shared-massive',
+      source: 'infisical',
+    });
+  });
+
+  it('exposes the full merged cache for the boot Env overlay', async () => {
+    stubTokenInfisical([]);
+    const e = tokenEnv({ INFISICAL_APP_PROJECT_ID: 'app-project-token-overlay' });
+    await refreshSecrets(e);
+    expect(await getMergedSecretValues(e)).toEqual({
+      FMP_API_KEY: 'app-fmp',
+      MASSIVE_API_KEY: 'shared-massive',
+    });
+  });
+
+  it('defaults env fallback OFF in service-token mode, unless explicitly re-enabled', async () => {
+    stubTokenInfisical([]);
+    const gated = tokenEnv({
+      INFISICAL_APP_PROJECT_ID: 'app-project-token-gated',
+      STRIPE_SECRET_KEY: 'env-stripe',
+    } as Partial<Env>);
+    expect(await resolveSecret(gated, 'STRIPE_SECRET_KEY' as keyof Env & string)).toEqual({
+      source: 'missing',
+    });
+
+    stubTokenInfisical([]);
+    const explicit = tokenEnv({
+      INFISICAL_APP_PROJECT_ID: 'app-project-token-explicit-fallback',
+      INFISICAL_ALLOW_ENV_FALLBACK: 'true',
+      STRIPE_SECRET_KEY: 'env-stripe',
+    } as Partial<Env>);
+    expect(await resolveSecret(explicit, 'STRIPE_SECRET_KEY' as keyof Env & string)).toEqual({
+      value: 'env-stripe',
+      source: 'env',
+    });
+  });
+
+  it('writes through with the app service token and no login call', async () => {
+    const authorizations: string[] = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/v1/auth/universal-auth/login')) {
+        return Response.json({ accessToken: 'login-token-must-not-be-used' });
+      }
+      if (url.includes('/api/v3/secrets/raw/TEST_KEY')) {
+        authorizations.push(new Headers(init?.headers).get('authorization') ?? '');
+        return Response.json({ secret: { secretKey: 'TEST_KEY', secretValue: 'new-val' } });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const e = tokenEnv({ INFISICAL_APP_PROJECT_ID: 'app-project-token-write' });
+    await updateSecret(e, 'app', 'TEST_KEY', 'new-val');
+    expect(authorizations).toEqual([`Bearer ${appServiceToken}`]);
+    expect(
+      fetchMock.mock.calls.some(([url]) => url.endsWith('/api/v1/auth/universal-auth/login')),
+    ).toBe(false);
+  });
+
+  it('is not in service-token mode on the universal-auth route', () => {
+    expect(isServiceTokenMode(env())).toBe(false);
   });
 });
