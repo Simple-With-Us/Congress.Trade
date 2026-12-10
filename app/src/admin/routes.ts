@@ -326,7 +326,7 @@ import { executeAdminSchemaMigrations } from './schemaMigrationRunner.ts';
 import { ensurePeerImportSchemaColumns } from './ensurePeerSchema.ts';
 import { getQualityCrosscheck } from '../analytics/quality.ts';
 import { runFilingsHygiene } from '../ingestion/reviewStatusReconcile.ts';
-import { restoreFiling, type RestoreFilingBody } from './restoreFiling.ts';
+import { restoreFiling } from './restoreFiling.ts';
 import { backfillIngestFailureReviewQueue } from '../ingestion/ingestFailureReviewQueue.ts';
 import { notifyReviewQueuePublisher } from '../ingestion/reviewQueueNotify.ts';
 import {
@@ -4385,7 +4385,10 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
   // Reopen a terminal reject for manual extraction/confirm. Separate from
   // /unpublish, which targets previously published rows and currently returns
   // an opaque HTTP 500 for some rejected executive 278-Ts (e.g. Trump).
-  // Body: { reviewRevision: number, reason?: string }
+  // Body: { reviewRevision: number, reason?: string, silent?: boolean }
+  // `silent: true` (bulk backlog recovery) skips the review_queue.entered
+  // publisher webhook so a bulk reopen does not wake the Publisher once per
+  // doc; the choice is recorded in the audit receipt payload.
   r.post('/review/:docId/reopen-rejected', async (c) => {
     const docId = c.req.param('docId');
     let body: Record<string, unknown> = {};
@@ -4402,6 +4405,10 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
     if (!Number.isInteger(body.reviewRevision) || Number(body.reviewRevision) < 1) {
       return c.json({ error: 'reviewRevision must be a positive integer from the review queue item' }, 400);
     }
+    if (body.silent !== undefined && typeof body.silent !== 'boolean') {
+      return c.json({ error: 'silent must be a boolean when present' }, 400);
+    }
+    const silent = body.silent === true;
 
     let review: {
       resolved: number;
@@ -4473,12 +4480,14 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       return c.json({ error: 'reopen-rejected failed', detail: (err as Error).message }, 500);
     }
 
-    void notifyReviewQueuePublisher(c.env, {
-      docId,
-      reason: holdReason,
-      kind: 'reopen',
-      at: nowIso,
-    });
+    if (!silent) {
+      void notifyReviewQueuePublisher(c.env, {
+        docId,
+        reason: holdReason,
+        kind: 'reopen',
+        at: nowIso,
+      });
+    }
 
     try {
       await recordIngestionDecision(c.env.DB, {
@@ -4487,7 +4496,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
         source: 'admin',
         actor: adminActor(c),
         reason,
-        payload: {},
+        payload: silent ? { silent: true, webhookSuppressed: true } : {},
         createdAt: nowIso,
       });
     } catch (err) {
@@ -4498,6 +4507,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       docId,
       reopened: true,
       reason,
+      silent,
       reviewRevision: reviewRevision + 1,
     });
   });
@@ -7579,13 +7589,14 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
   // Re-create a purged filing row plus its stored original from the official
   // source, for a doc the review queue already knows (see restoreFiling.ts).
   r.post('/filings/:docId/restore', async (c) => {
-    let body: RestoreFilingBody = {};
+    let body: unknown = {};
     try {
       const text = await c.req.text();
-      if (text) body = JSON.parse(text) as RestoreFilingBody;
+      if (text) body = JSON.parse(text);
     } catch {
       return c.json({ error: 'invalid JSON body' }, 400);
     }
+    // restoreFiling validates docId and body with strict schemas.
     const result = await restoreFiling(c.env, c.req.param('docId'), body);
     return c.json(result.body, result.status);
   });

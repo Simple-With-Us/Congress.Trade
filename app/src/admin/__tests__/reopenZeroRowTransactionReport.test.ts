@@ -1,8 +1,15 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { buildAdminRouter } from '../routes.ts';
 import { isKnownTransactionReport } from '../../extraction/transactionReport.ts';
 
+const notifySpy = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('../../ingestion/reviewQueueNotify.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../ingestion/reviewQueueNotify.ts')>()),
+  notifyReviewQueuePublisher: notifySpy,
+}));
+
 const app = buildAdminRouter();
+beforeEach(() => notifySpy.mockClear());
 
 describe('isKnownTransactionReport', () => {
   it('treats PTRs and OGE 278-Ts as transaction reports, not annual/termination reports or feed leads', () => {
@@ -79,6 +86,41 @@ describe('POST /review/:docId/reopen-rejected on a zero-row verified_empty close
     try {
       const res = await reopen({ reviewRevision: 2 });
       expect(res.status).toBe(409);
+    } finally {
+      fileDb.close();
+    }
+  });
+
+  it('fires the review_queue webhook on a normal reopen but not on a silent one, and audits the silent flag', async () => {
+    const loud = 'E-2025-tulsi-gabbard-05-21-2025-278t';
+    const a = await setup(loud);
+    try {
+      expect((await a.reopen({ reviewRevision: 2 })).status).toBe(200);
+      expect(notifySpy).toHaveBeenCalledTimes(1);
+    } finally {
+      a.fileDb.close();
+    }
+    notifySpy.mockClear();
+    const quiet = 'E-2025-tulsi-gabbard-06-21-2025-278t';
+    const b = await setup(quiet);
+    try {
+      const res = await b.reopen({ reviewRevision: 2, silent: true });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ reopened: true, silent: true });
+      expect(notifySpy).not.toHaveBeenCalled();
+      const decision = await b.d1.prepare('SELECT payload FROM ingestion_decisions WHERE doc_id = ? AND action = ?')
+        .bind(quiet, 'reopened_after_reject').first<{ payload: string }>();
+      expect(JSON.parse(decision?.payload ?? '{}')).toEqual({ silent: true, webhookSuppressed: true });
+    } finally {
+      b.fileDb.close();
+    }
+  });
+
+  it('rejects a non-boolean silent flag', async () => {
+    const { fileDb, reopen } = await setup('E-2025-tulsi-gabbard-07-21-2025-278t');
+    try {
+      expect((await reopen({ reviewRevision: 2, silent: 'yes' })).status).toBe(400);
+      expect(notifySpy).not.toHaveBeenCalled();
     } finally {
       fileDb.close();
     }
