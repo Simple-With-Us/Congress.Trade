@@ -319,35 +319,61 @@ async function countScannedReaderBacklog(env: Env): Promise<{ pending: number; f
   return { pending, failed };
 }
 
-async function pickOcrStallWakeDocId(env: Env): Promise<string | null> {
+const OCR_STALL_DOC_LIST_LIMIT = 10;
+
+/** Doc ids waiting on the scan reader (oldest first), capped for the alert text. */
+async function listOcrStallBacklogDocIds(env: Env): Promise<string[]> {
   try {
-    const row = await get<{ doc_id: string }>(
+    const rows = await all<{ doc_id: string }>(
       env.DB,
       `SELECT f.doc_id AS doc_id
          FROM filings f
         WHERE ${SCANNED_READER_BACKLOG_WHERE}
-        ORDER BY f.updated_at ASC
-        LIMIT 1`,
+        ORDER BY f.first_seen_at ASC, f.doc_id ASC
+        LIMIT ${OCR_STALL_DOC_LIST_LIMIT + 1}`,
     );
-    const id = row?.doc_id?.trim();
-    return id || null;
+    return rows.map((r) => r.doc_id?.trim()).filter((id): id is string => Boolean(id));
   } catch {
-    return null;
+    return [];
   }
 }
 
+/**
+ * Newest sign that a scan-reader worker (Mac local_mac or server_cpu) did
+ * something with a doc.  The old query looked for
+ * ingestion_decisions.source IN ('server_cpu', 'local_mac'), but no writer
+ * uses those sources (they are transaction sources), so it always read
+ * "never".  The result routes now append a `scan_reader_result` receipt; for
+ * history before that, the newest transaction row written by either worker
+ * counts too.
+ */
 async function lastOcrScanAttemptAt(env: Env): Promise<string | null> {
+  const candidates: Array<string | null> = [];
   try {
     const row = await get<{ last_at: string | null }>(
       env.DB,
       `SELECT MAX(created_at) AS last_at
          FROM ingestion_decisions
-        WHERE source IN ('server_cpu', 'local_mac')`,
+        WHERE action = 'scan_reader_result'`,
     );
-    return row?.last_at ?? null;
+    candidates.push(row?.last_at ?? null);
   } catch {
-    return null;
+    /* receipt table unavailable: fall through to the transaction signal */
   }
+  try {
+    const row = await get<{ last_at: string | null }>(
+      env.DB,
+      `SELECT MAX(created_at) AS last_at
+         FROM transactions
+        WHERE source IN ('local_mac', 'server_cpu')`,
+    );
+    candidates.push(row?.last_at ?? null);
+  } catch {
+    /* ignore */
+  }
+  const times = candidates.filter((t): t is string => Boolean(t) && Number.isFinite(Date.parse(t as string)));
+  if (times.length === 0) return null;
+  return times.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
 }
 
 async function lastSourceFetchSuccessAt(
@@ -428,8 +454,12 @@ async function evaluateOcrStall(env: Env, now: Date, thresholdMs: number): Promi
     `${workUnits} scanned PDF(s) pending or failed ingest ` +
     `(pending=${backlog.pending}, failed=${backlog.failed}); ` +
     `no OCR/scan-reader submission in ${hoursLabel(lastOcr, now)}h`;
-  const wakeDocId = await pickOcrStallWakeDocId(env);
-  return { stalled: true, detail, wakeDocId };
+  const stuckDocIds = await listOcrStallBacklogDocIds(env);
+  const shown = stuckDocIds.slice(0, OCR_STALL_DOC_LIST_LIMIT);
+  const stuckSuffix = shown.length
+    ? `; stuck docs: ${shown.join(', ')}${stuckDocIds.length > shown.length ? ', …' : ''}`
+    : '';
+  return { stalled: true, detail: detail + stuckSuffix, wakeDocId: stuckDocIds[0] ?? null };
 }
 
 async function evaluateChamberFetchStall(

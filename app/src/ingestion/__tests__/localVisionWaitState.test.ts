@@ -1078,5 +1078,34 @@ describe('Local Vision Worker & Bounded Wait State (M1 / R1)', () => {
       ).bind('doc-server-cpu-1').first<{ reason: string }>();
       expect(review?.reason).toContain('needs_hand_check:scanned_vision');
     });
+
+    it('POST /api/admin/ingest-local-vision leaves a scan_reader_result receipt for the stall alert', async () => {
+      const app = createAdminApp();
+      const env = makeEnv();
+      const nowIso = new Date().toISOString();
+      await d1.prepare(
+        `INSERT INTO filings (doc_id, chamber, filing_type, filed_date, source_url, ingest_status, doc_kind, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind('doc-receipt-1', 'house', 'P', '2026-08-01', 'https://example.com/scan.pdf', 'extraction_pending_local', 'scanned_pdf', nowIso).run();
+
+      const res = await app.request('/ingest-local-vision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-admin-token' },
+        body: JSON.stringify({
+          docId: 'doc-receipt-1',
+          transactions: [],
+          noRows: true,
+          workerId: 'local_mac_1',
+          extractor: 'mac_vision_v1',
+        }),
+      }, env as never);
+      expect(res.status).toBe(200);
+
+      const receipt = await d1.prepare(
+        `SELECT action, actor, reason, payload FROM ingestion_decisions WHERE doc_id = ? AND action = 'scan_reader_result'`,
+      ).bind('doc-receipt-1').first<{ action: string; actor: string; reason: string; payload: string }>();
+      expect(receipt?.actor).toBe('local_mac_1');
+      expect(receipt?.reason).toBe('no_rows');
+      expect(JSON.parse(receipt?.payload ?? '{}')).toMatchObject({ worker: 'local_mac' });
+    });
   });
 });
