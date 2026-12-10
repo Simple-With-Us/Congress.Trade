@@ -309,6 +309,26 @@ export async function runRetentionSweep(env: Env, now = new Date()): Promise<Rec
  */
 export const RETENTION_MIN_AGE_DAYS = 30;
 
+/**
+ * 3. OLD DISCLOSURES ARE THE PRODUCT (2026-12-10).
+ *    The sweep used to delete any filing past the 5-year cutoff, including
+ *    filings whose trades are published and ones an operator published or
+ *    restored by hand from the official document, then wiped their
+ *    transactions and delivery rows.  A filing is now kept for good when ANY
+ *    of these hold: it has a transaction row (published or deprecated), a
+ *    human published, confirmed or restored it (ingestion_decisions
+ *    manual / confirmed / filing_restored), or it came from an admin restore.
+ *    What the sweep still prunes are filings that never yielded a trade and
+ *    no human touched, which is the only growth worth bounding.
+ */
+export const RETENTION_KEEP_PREDICATE = `(
+  NOT EXISTS (SELECT 1 FROM transactions t WHERE t.doc_id = filings.doc_id)
+  AND NOT EXISTS (
+    SELECT 1 FROM ingestion_decisions d
+     WHERE d.doc_id = filings.doc_id AND d.action IN ('manual', 'confirmed', 'filing_restored'))
+  AND COALESCE(filings.discovered_via, '') <> 'admin_restore'
+)`;
+
 function retentionDeleteRawObjectsEnabled(env: Env): boolean {
   // Infisical knob first (settings snapshot when booted), legacy process env
   // fallback for scripts/tests that run without the Deno boot sequence.
@@ -341,9 +361,11 @@ export async function runFilingRetentionSweep(env: Env, now = new Date()): Promi
         `SELECT doc_id, raw_object_key FROM (
            SELECT doc_id, raw_object_key FROM filings
             WHERE filed_date IS NOT NULL AND filed_date < ? AND first_seen_at < ?
+              AND ${RETENTION_KEEP_PREDICATE}
            UNION ALL
            SELECT doc_id, raw_object_key FROM filings
             WHERE filed_date IS NULL AND substr(first_seen_at, 1, 10) < ? AND first_seen_at < ?
+              AND ${RETENTION_KEEP_PREDICATE}
          ) LIMIT ?`,
         [cutoff, minAge, cutoff, minAge, RETENTION_DELETE_BATCH]
       );

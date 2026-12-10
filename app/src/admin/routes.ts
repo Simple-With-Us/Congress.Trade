@@ -54,6 +54,7 @@ import { all, batch, batchPrepared, chunkArray, first, get, isSqliteLockBusy, ru
 import { checkReadiness } from '../shared/readiness.ts';
 import { checkPipelineHealth } from '../shared/pipelineHealth.ts';
 import { HOUSE_ASSET_TYPE_NAMES } from '../shared/assetTypes.ts';
+import { setFilingFiler } from './setFilingFiler.ts';
 import { listIngestionDecisions, recordIngestionDecision } from '../shared/ingestionDecisions.ts';
 import { activeWindow, effectiveInterval, getConfig, setConfig } from '../shared/config.ts';
 import { uuid } from '../shared/ids.ts';
@@ -7589,6 +7590,20 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
   // residential egress does not re-hit primary sources (IP reputation +
   // consistency with the copy used for reviews).
   // PDF and HTML (and any other stored content-type) are returned as-is.
+  // --- POST /filings/:docId/filer ------------------------------------------
+  // Attach a filer to a filing that has none (see setFilingFiler.ts).
+  r.post('/filings/:docId/filer', async (c) => {
+    let body: unknown = {};
+    try {
+      const text = await c.req.text();
+      if (text) body = JSON.parse(text);
+    } catch {
+      return c.json({ error: 'invalid JSON body' }, 400);
+    }
+    const result = await setFilingFiler(c.env, c.req.param('docId'), body);
+    return c.json(result.body, result.status);
+  });
+
   // --- POST /filings/:docId/restore ----------------------------------------
   // Re-create a purged filing row plus its stored original from the official
   // source, for a doc the review queue already knows (see restoreFiling.ts).
