@@ -5,6 +5,7 @@ export type IngestionDecisionAction =
   | 'auto_published'
   | 'review_opened'
   | 'filing_restored'
+  | 'filer_set'
   | 'confirmed'
   | 'manual'
   | 'rejected'
