@@ -52,4 +52,24 @@ describe('setFilingFiler', () => {
     expect((await setFilingFiler(env, DOC, { filerId: FILER, extra: 1 })).status).toBe(400);
     expect((await setFilingFiler(env, DOC, {})).status).toBe(400);
   });
+
+  it('loses a race cleanly: another request set the filer first, so no trade moves and it answers 409', async () => {
+    const { db, env } = await setup();
+    const racing = {
+      DB: new Proxy(env.DB, {
+        get(target, prop, receiver) {
+          if (prop !== 'batch') return Reflect.get(target, prop, receiver);
+          return (stmts: D1PreparedStatement[]) => {
+            // the competing request commits between our pre-read and our batch
+            db.prepare("UPDATE filings SET filer_id = 'house-x' WHERE doc_id = ?").run(DOC);
+            return target.batch(stmts);
+          };
+        },
+      }),
+    };
+    const r = await setFilingFiler(racing, DOC, { filerId: FILER });
+    expect(r.status).toBe(409);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM transactions WHERE filer_id = ?").get(FILER)).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM ingestion_decisions WHERE action = 'filer_set'").get()).toEqual({ n: 0 });
+  });
 });

@@ -12,7 +12,7 @@
  * - it notifies nobody (no subscriber alert, no agent webhook) and leaves an
  *   audit decision flagged retroactive and silent.
  */
-import { get, run } from '../shared/db.ts';
+import { batch, get } from '../shared/db.ts';
 import { recordIngestionDecision } from '../shared/ingestionDecisions.ts';
 import { z } from 'zod';
 import type { Env } from '../shared/types.ts';
@@ -34,8 +34,21 @@ export async function setFilingFiler(env: SetFilingFilerEnv, docId: string, rawB
   const filer = await get<{ bioguide_id: string }>(env.DB, 'SELECT bioguide_id FROM filers WHERE bioguide_id = ?', [filerId]);
   if (!filer) return { status: 400, body: { error: 'unknown filer id', filerId } };
 
-  await run(env.DB, 'UPDATE filings SET filer_id = ? WHERE doc_id = ? AND filer_id IS NULL', [filerId, docId]);
-  const tx = await run(env.DB, 'UPDATE transactions SET filer_id = ? WHERE doc_id = ? AND filer_id IS NULL', [filerId, docId]);
+  // One atomic batch.  The trade update only applies while the filing carries
+  // THIS filer, so a request that lost a race (the filing update changed no
+  // row) cannot move trades to a different filer than the filing's.
+  const [filingUpdate, tx] = await batch(env.DB, [
+    ['UPDATE filings SET filer_id = ? WHERE doc_id = ? AND filer_id IS NULL', [filerId, docId]],
+    [
+      `UPDATE transactions SET filer_id = ?
+        WHERE doc_id = ? AND filer_id IS NULL
+          AND EXISTS (SELECT 1 FROM filings WHERE doc_id = ? AND filer_id = ?)`,
+      [filerId, docId, docId, filerId],
+    ],
+  ]);
+  if (filingUpdate?.meta?.changes !== 1) {
+    return { status: 409, body: { error: 'filing was assigned a filer by another request', docId } };
+  }
   await recordIngestionDecision(env.DB, {
     docId,
     action: 'filer_set',
@@ -43,6 +56,6 @@ export async function setFilingFiler(env: SetFilingFilerEnv, docId: string, rawB
     reason: 'filer attached to a filing restored without one',
     payload: { filerId, retroactive: true, silent: true, webhookSuppressed: true },
   });
-  const changes = (tx as { meta?: { changes?: number } } | undefined)?.meta?.changes;
+  const changes = tx?.meta?.changes;
   return { status: 200, body: { docId, filerId, transactionsUpdated: typeof changes === 'number' ? changes : null, silent: true } };
 }
