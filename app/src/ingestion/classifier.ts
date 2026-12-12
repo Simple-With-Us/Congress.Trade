@@ -29,6 +29,7 @@
  * vision extractor is the safe fallback for ambiguous PDFs.
  */
 
+import { isHousePaperScanDocId } from '../extraction/extractRouting.ts';
 import type { Env, DocKind } from '../shared/types.ts';
 import type { DurableQueueLeaseContext } from '../deno/durableQueue.ts';
 import { get, run } from '../shared/db.ts';
@@ -129,8 +130,14 @@ export function decideDocKind(
   bytes: Uint8Array,
   contentType: string,
   _chamber: string | null,
+  docId?: string | null,
 ): DocKind {
   if (looksLikePdf(bytes)) {
+    // House paper filings (822xxxx / 911xxxx) are Clerk scans.  OCR packages
+    // such as OmniPage can leave a /Font resource with no usable text, which
+    // the byte sniff reads as text_pdf; the scan workers only claim
+    // scanned_pdf, so those filings never reached a scan reader.
+    if (docId && isHousePaperScanDocId(docId)) return 'scanned_pdf';
     return classifyPdfBytes(bytes);
   }
   // Decode a prefix as UTF-8 for HTML sniffing.
@@ -203,7 +210,7 @@ export async function classifyFiling(
   const contentType = obj.httpMetadata?.contentType ?? '';
   const bytes = new Uint8Array(await obj.arrayBuffer());
   await lease?.assertOwned();
-  const docKind = decideDocKind(bytes, contentType, row.chamber);
+  const docKind = decideDocKind(bytes, contentType, row.chamber, row.doc_id);
 
   await lease?.assertOwned();
   if (docKind === 'scanned_pdf') {

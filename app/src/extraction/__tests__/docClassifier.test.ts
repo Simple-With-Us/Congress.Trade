@@ -284,3 +284,13 @@ describe('ensureDocClass', () => {
     expect(result).toEqual({ docClass: 'hard_scan', source: 'fallback' });
   });
 });
+
+describe('decideDocClass for House paper-scan DocIDs (H-2026-9116437)', () => {
+  it('does not call a 911xxxx image PDF typed because docKind said text_pdf', () => {
+    const khanna = signals({ docId: 'H-2026-9116437', docKind: 'text_pdf', hasTextLayer: true, pageCount: 28, byteLength: 610736 });
+    expect(decideDocClass(khanna)).not.toBe('typed');
+  });
+  it('still calls an electronic DocID typed', () => {
+    expect(decideDocClass(signals({ docId: 'H-2026-20034736', docKind: 'text_pdf', hasTextLayer: true }))).toBe('typed');
+  });
+});

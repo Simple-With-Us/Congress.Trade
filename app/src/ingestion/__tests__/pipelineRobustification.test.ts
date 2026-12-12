@@ -233,3 +233,11 @@ describe('R3: Pipeline Robustification', () => {
     });
   });
 });
+
+describe('preclassifyDocKind for House paper-scan PTR URLs', () => {
+  it('marks 822xxxx / 911xxxx PTR PDFs scanned and leaves electronic ones typed', () => {
+    expect(preclassifyDocKind('https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2026/9116437.pdf', 'house')).toBe('scanned_pdf');
+    expect(preclassifyDocKind('https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2024/8220192.pdf', 'house')).toBe('scanned_pdf');
+    expect(preclassifyDocKind('https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2026/20034736.pdf', 'house')).toBe('text_pdf');
+  });
+});

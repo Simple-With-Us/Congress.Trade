@@ -159,13 +159,25 @@ export function classifyHouseExtractRoute(filing: Filing): HouseExtractRoute {
   const docClass = filingDocClass(filing);
   const docKind = (filing.docKind || '').trim().toLowerCase();
 
-  if (isHouseElectronicDocId(filing.docId) || docKind === 'text_pdf' || docClass === 'typed') {
+  // A House paper-scan DocID (822xxxx / 911xxxx) is a Clerk scan of a paper
+  // form whatever label it picked up on the way in.  H-2026-9116437 (Khanna,
+  // 28 scanned pages, no text layer) was stored as text_pdf, so this returned
+  // 'electronic' before the series check ran, the text reader found 0 rows,
+  // and the free scan reader never saw it.
+  // A docClass of 'typed' comes from a text-layer probe and still wins.
+  if (isHouseElectronicDocId(filing.docId) || docClass === 'typed') {
+    return { kind: 'electronic', allowFiles: false };
+  }
+  if (isHousePaperScanDocId(filing.docId) && docClass !== 'empty' && docClass !== 'corrupt') {
+    return { kind: 'scanned', allowFiles: true };
+  }
+  if (docKind === 'text_pdf') {
     return { kind: 'electronic', allowFiles: false };
   }
   if (docKind === 'senate_html' || docClass === 'empty' || docClass === 'corrupt') {
     return { kind: 'electronic', allowFiles: false };
   }
-  if (isHousePaperScanDocId(filing.docId) || docClass === 'clean_scan' || docClass === 'hard_scan') {
+  if (docClass === 'clean_scan' || docClass === 'hard_scan') {
     return { kind: 'scanned', allowFiles: true };
   }
   if (docKind === 'scanned_pdf') {

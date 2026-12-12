@@ -54,3 +54,14 @@ describe('decideDocKind', () => {
     );
   });
 });
+
+describe('decideDocKind for House paper-scan DocIDs', () => {
+  it('treats a PDF with a stray /Font under a 911xxxx DocID as a scan', () => {
+    const pdf = '%PDF-1.5\n/Font <</F1 1 0 R>> /Subtype /Image /Width 2200';
+    expect(decideDocKind(enc(pdf), 'application/pdf', 'house', 'H-2026-9116437')).toBe('scanned_pdf');
+  });
+  it('keeps the byte sniff for electronic DocIDs', () => {
+    const pdf = '%PDF-1.7\n/Font <</F1 1 0 R>> BT (x) Tj ET';
+    expect(decideDocKind(enc(pdf), 'application/pdf', 'house', 'H-2026-20034736')).toBe('text_pdf');
+  });
+});
