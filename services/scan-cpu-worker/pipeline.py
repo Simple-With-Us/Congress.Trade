@@ -201,6 +201,19 @@ class PageExtract:
     grid_form: bool
 
 
+def _cell_ocr_fn():
+    """Tesseract per-cell reader for grid rows; GRID_CELL_OCR=0 turns it off."""
+    if os.getenv("GRID_CELL_OCR", "1").strip().lower() in ("0", "false", "off", "no"):
+        return None
+    try:
+        import pytesseract  # noqa: F401
+    except ImportError:
+        return None
+    from cell_ocr import tesseract_ocr
+
+    return tesseract_ocr
+
+
 def extract_page_result(
     image_bgr: np.ndarray,
     *,
@@ -215,6 +228,7 @@ def extract_page_result(
         gray,
         _boxes_from_ocr(ocr_page, gray.shape[1], gray.shape[0]),
         page_num,
+        cell_ocr_fn=_cell_ocr_fn(),
     )
     if grid_rows is not None:
         return PageExtract(_grid_rows_to_tx(grid_rows, page_num), True)
