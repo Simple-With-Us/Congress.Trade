@@ -15,6 +15,7 @@ interface CallLog {
   url: string;
   method: string;
   order: number;
+  authorization?: string;
 }
 
 const TEST_PROJECT_ID = "6a953a29-8397-4a9d-a5a5-7d1b61e4a5e7";
@@ -39,6 +40,7 @@ function makeScenario() {
   const state = {
     loginOk: true,
     listSecretsOk: true,
+    listSecretsStatus: 200,
     patchStatus: 200,
     postStatus: 200,
     /** Current server-side truth for the secrets list endpoint. */
@@ -52,7 +54,8 @@ function makeScenario() {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
     counter += 1;
-    calls.push({ url, method, order: counter });
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    calls.push({ url, method, order: counter, authorization: headers["Authorization"] });
 
     if (url === LOGIN_URL && method === "POST") {
       return state.loginOk
@@ -60,9 +63,13 @@ function makeScenario() {
         : jsonResponse({ message: "unauthorized" }, 401);
     }
     if (url.includes("/api/v3/secrets/raw?") && method === "GET") {
-      return state.listSecretsOk
-        ? jsonResponse({ secrets: state.serverSecrets })
-        : jsonResponse({ message: "boom" }, 500);
+      if (!state.listSecretsOk) {
+        return jsonResponse({ message: "boom" }, 500);
+      }
+      if (state.listSecretsStatus !== 200) {
+        return jsonResponse({ message: "list failed" }, state.listSecretsStatus);
+      }
+      return jsonResponse({ secrets: state.serverSecrets });
     }
     if (url.includes("/api/v3/secrets/raw/")) {
       const key = decodeURIComponent(url.split("/api/v3/secrets/raw/")[1] ?? "");
@@ -95,7 +102,17 @@ function makeScenario() {
       ...overrides,
     });
 
-  return { calls, state, fetchMock, makeSettings };
+  const makeTokenSettings = (overrides: Record<string, unknown> = {}): InfisicalSettings =>
+    createInfisicalSettings({
+      projectId: TEST_PROJECT_ID,
+      environment: TEST_ENV,
+      refreshIntervalMs: 0,
+      serviceToken: "test-service-token",
+      fetchImpl: fetchMock as typeof fetch,
+      ...overrides,
+    });
+
+  return { calls, state, fetchMock, makeSettings, makeTokenSettings };
 }
 
 describe("infisicalSettings", () => {
@@ -291,6 +308,119 @@ describe("infisicalSettings", () => {
     const { makeSettings } = makeScenario();
     const settings = makeSettings();
     expect(() => settings.get("FEATURE_FLAG")).toThrow(/init\(\)/);
+    settings.stop();
+  });
+
+  it("service-token mode constructs without client credentials and loads the cache", async () => {
+    const { calls, makeTokenSettings } = makeScenario();
+    const settings = makeTokenSettings();
+
+    await settings.init();
+    settings.stop();
+
+    expect(settings.get("FEATURE_FLAG")).toBe("true");
+    expect(settings.getAll()).toEqual({ FEATURE_FLAG: "true", POLL_INTERVAL_MS: "60000" });
+    expect(calls.some((c) => c.url === LOGIN_URL)).toBe(false);
+  });
+
+  it("service token falls back to the INFISICAL_SERVICE_TOKEN env var", async () => {
+    const { calls, fetchMock } = makeScenario();
+    vi.stubEnv("INFISICAL_SERVICE_TOKEN", "env-service-token");
+    vi.stubEnv("INFISICAL_CLIENT_ID", "");
+    vi.stubEnv("INFISICAL_CLIENT_SECRET", "");
+    try {
+      const settings = createInfisicalSettings({
+        projectId: TEST_PROJECT_ID,
+        environment: TEST_ENV,
+        refreshIntervalMs: 0,
+        fetchImpl: fetchMock as typeof fetch,
+      });
+      await settings.init();
+      settings.stop();
+      expect(settings.get("FEATURE_FLAG")).toBe("true");
+      const getCall = calls.find((c) => c.method === "GET");
+      // scan:allow(test fixture bearer string, not a real credential)
+      expect(getCall?.authorization).toBe("Bearer env-service-token");
+      expect(calls.some((c) => c.url === LOGIN_URL)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("construction with both credential forms throws", () => {
+    const { fetchMock } = makeScenario();
+    expect(() =>
+      createInfisicalSettings({
+        projectId: TEST_PROJECT_ID,
+        environment: TEST_ENV,
+        refreshIntervalMs: 0,
+        serviceToken: "test-service-token",
+        clientId: "test-client-id",
+        clientSecret: "test-client-secret",
+        fetchImpl: fetchMock as typeof fetch,
+      }),
+    ).toThrow(/exactly one credential form/);
+  });
+
+  it("construction with neither credential form throws", () => {
+    const { fetchMock } = makeScenario();
+    vi.stubEnv("INFISICAL_SERVICE_TOKEN", "");
+    vi.stubEnv("INFISICAL_CLIENT_ID", "");
+    vi.stubEnv("INFISICAL_CLIENT_SECRET", "");
+    try {
+      expect(() =>
+        createInfisicalSettings({
+          projectId: TEST_PROJECT_ID,
+          environment: TEST_ENV,
+          refreshIntervalMs: 0,
+          fetchImpl: fetchMock as typeof fetch,
+        }),
+      ).toThrow(/exactly one credential form/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("service-token mode presents the service token as bearer on reads and writes with no login call", async () => {
+    const { calls, makeTokenSettings } = makeScenario();
+    const settings = makeTokenSettings();
+    await settings.init();
+    calls.length = 0;
+
+    await settings.set("FEATURE_FLAG", "false");
+    expect(settings.get("FEATURE_FLAG")).toBe("false");
+    await settings.refresh();
+
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.some((c) => c.url === LOGIN_URL)).toBe(false);
+    for (const call of calls) {
+      // scan:allow(test fixture bearer string, not a real credential)
+      expect(call.authorization).toBe("Bearer test-service-token");
+    }
+    settings.stop();
+  });
+
+  it("a 401 in service-token mode surfaces without a login attempt", async () => {
+    const { calls, makeTokenSettings, state } = makeScenario();
+    state.listSecretsStatus = 401;
+    const settings = makeTokenSettings();
+
+    await expect(settings.init()).rejects.toThrow(/401/);
+
+    expect(calls.some((c) => c.url === LOGIN_URL)).toBe(false);
+    settings.stop();
+  });
+
+  it("a 401 write in service-token mode surfaces as InfisicalWriteError without a login attempt", async () => {
+    const { calls, makeTokenSettings, state } = makeScenario();
+    const settings = makeTokenSettings();
+    await settings.init();
+    calls.length = 0;
+    state.patchStatus = 401;
+
+    await expect(settings.set("FEATURE_FLAG", "false")).rejects.toBeInstanceOf(InfisicalWriteError);
+    expect(settings.get("FEATURE_FLAG")).toBe("true");
+    expect(calls.some((c) => c.url === LOGIN_URL)).toBe(false);
     settings.stop();
   });
 });
