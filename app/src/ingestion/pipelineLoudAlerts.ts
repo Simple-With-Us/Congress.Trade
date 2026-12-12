@@ -261,9 +261,21 @@ const SCANNED_READER_BACKLOG_WHERE = `
             f.ingest_status IN ('extraction_pending_local', 'classified', 'error')
             OR (
               f.ingest_status = 'needs_review'
+              -- Only review reasons the scan workers will claim
+              -- (GET /scanned-filings/pending, server_cpu set).  A scan that
+              -- was already read and now waits on agreement or an owner
+              -- decision (H-2026-9116423, agreement_cascade_unresolved) is
+              -- not reader work; counting it paged
+              -- ocr_scan_reader pipeline.stalled every 6 h for days.
               AND EXISTS (
                 SELECT 1 FROM review_queue rq
                  WHERE rq.doc_id = f.doc_id AND rq.resolved = 0
+                   AND (
+                     rq.reason LIKE '%extract_empty%'
+                     OR rq.reason LIKE '%no_transactions_extracted%'
+                     OR rq.reason LIKE '%ocr_unusable%'
+                     OR rq.reason LIKE '%form_chrome%'
+                   )
               )
             )
           )
