@@ -21,10 +21,14 @@
 //                cache and Infisical are never allowed to diverge silently.
 //   - stop()     clears the background refresh timer.
 //
-// Auth: Infisical universal auth.  The clientId/clientSecret come from the
-// options, falling back to the INFISICAL_CLIENT_ID / INFISICAL_CLIENT_SECRET
-// environment variables.  Secret VALUES are never printed, echoed, or logged —
-// names and metadata only.
+// Auth: exactly one credential form — an Infisical service token OR
+// universal auth.  The serviceToken comes from the options, falling back to
+// the INFISICAL_SERVICE_TOKEN environment variable, and is presented
+// directly as the bearer token with no login exchange.  The
+// clientId/clientSecret come from the options, falling back to the
+// INFISICAL_CLIENT_ID / INFISICAL_CLIENT_SECRET environment variables.
+// Supplying both forms, or neither, is a construction error.  Secret VALUES
+// are never printed, echoed, or logged — names and metadata only.
 //
 // Added as an explicit owner-directed exception (2026-10-03) to this repo's
 // "do not add app runtime code here" rule: the library itself holds no
@@ -48,6 +52,13 @@ export interface InfisicalSettingsOptions {
   clientId?: string;
   /** Universal-auth client secret.  Defaults to the INFISICAL_CLIENT_SECRET env var. */
   clientSecret?: string;
+  /**
+   * Infisical service token.  Defaults to the INFISICAL_SERVICE_TOKEN env
+   * var.  When set, the token is presented directly as the bearer token and
+   * no universal-auth login is attempted.  Mutually exclusive with
+   * clientId/clientSecret: exactly one credential form must be configured.
+   */
+  serviceToken?: string;
   /**
    * fetch implementation.  Defaults to globalThis.fetch.  Inject a mock in
    * tests; pass a custom fetch if you need proxies or retries.
@@ -152,8 +163,9 @@ class InfisicalSettingsClient implements InfisicalSettings {
   private readonly environment: string;
   private readonly refreshIntervalMs: number;
   private readonly infisicalUrl: string;
-  private readonly clientId: string;
-  private readonly clientSecret: string;
+  private readonly clientId: string | undefined;
+  private readonly clientSecret: string | undefined;
+  private readonly serviceToken: string | undefined;
   private readonly fetchImpl: typeof fetch;
   private readonly onRefreshError?: (error: Error) => void;
 
@@ -171,9 +183,15 @@ class InfisicalSettingsClient implements InfisicalSettings {
     }
     const clientId = envOr(options.clientId, "INFISICAL_CLIENT_ID");
     const clientSecret = envOr(options.clientSecret, "INFISICAL_CLIENT_SECRET");
-    if (!clientId || !clientSecret) {
+    const serviceToken = envOr(options.serviceToken, "INFISICAL_SERVICE_TOKEN");
+    if (serviceToken && (clientId || clientSecret)) {
       throw new Error(
-        "createInfisicalSettings: universal-auth credentials are required — pass clientId/clientSecret or set INFISICAL_CLIENT_ID and INFISICAL_CLIENT_SECRET",
+        "createInfisicalSettings: exactly one credential form is required — pass either serviceToken (or INFISICAL_SERVICE_TOKEN) or clientId/clientSecret, not both",
+      );
+    }
+    if (!serviceToken && (!clientId || !clientSecret)) {
+      throw new Error(
+        "createInfisicalSettings: exactly one credential form is required — pass serviceToken or set INFISICAL_SERVICE_TOKEN, or pass clientId/clientSecret or set INFISICAL_CLIENT_ID and INFISICAL_CLIENT_SECRET",
       );
     }
     this.projectId = options.projectId;
@@ -185,12 +203,20 @@ class InfisicalSettingsClient implements InfisicalSettings {
     this.infisicalUrl = (options.infisicalUrl ?? DEFAULT_INFISICAL_URL).replace(/\/+$/, "");
     this.clientId = clientId;
     this.clientSecret = clientSecret;
+    this.serviceToken = serviceToken;
+    // Seed the access token from the service token so every existing
+    // read/write path presents it as the bearer token unchanged.
+    if (serviceToken) {
+      this.accessToken = serviceToken;
+    }
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.onRefreshError = options.onRefreshError;
   }
 
   async init(): Promise<void> {
-    await this.login();
+    if (!this.serviceToken) {
+      await this.login();
+    }
     await this.loadIntoCache();
     this.initialized = true;
     if (this.refreshIntervalMs > 0) {
@@ -306,6 +332,10 @@ class InfisicalSettingsClient implements InfisicalSettings {
 
   private async ensureToken(): Promise<void> {
     if (!this.accessToken) {
+      if (this.serviceToken) {
+        this.accessToken = this.serviceToken;
+        return;
+      }
       await this.login();
     }
   }
@@ -344,10 +374,13 @@ class InfisicalSettingsClient implements InfisicalSettings {
         cause: error,
       });
     }
-    if (response.status === 401) {
+    if (response.status === 401 && !this.serviceToken) {
       await this.login();
       response = await this.fetchImpl(url, { headers: this.authHeaders() });
     }
+    // In service-token mode a 401 is surfaced as-is: there is no
+    // universal-auth login to retry with, and the token itself is the
+    // credential that was rejected.
     return response;
   }
 
@@ -383,8 +416,10 @@ class InfisicalSettingsClient implements InfisicalSettings {
     } catch (error) {
       throw new InfisicalWriteError(key, "PATCH request failed", { cause: error });
     }
-    if (response.status === 401) {
+    if (response.status === 401 && !this.serviceToken) {
       // Token may have expired mid-flight: re-login once and retry the PATCH.
+      // In service-token mode the 401 falls through and surfaces as an
+      // InfisicalWriteError below — no universal-auth login is attempted.
       await this.login();
       try {
         response = await write("PATCH");

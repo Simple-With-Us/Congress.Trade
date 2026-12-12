@@ -1,10 +1,11 @@
 # congress-trading-shared provenance
 
 - Upstream: `https://github.com/Simple-With-Us/congress-trading-shared`
-- Immutable release: `v2.9.0`
-- Commit: `72febd0475f16de125f1cba93cda9bc09d686862`
-- Imported: `2026-10-23`
+- Immutable release: `v2.10.0`
+- Commit: `a8b4d517b44cad259657ec24379cfca5d01bc4ce`
+- Imported: `2026-12-11`
 - Imported paths: `src/`, `package.json`, `package-lock.json`, `CHANGELOG.md`, `README.md`, and `LICENSE`
+- Vendor bump (2026-12-11, CTS-336, ECHO under the owner's pin-alignment delegation): `v2.9.0` -> `v2.10.0` @ `a8b4d517b44cad259657ec24379cfca5d01bc4ce` (the v2.10.0 tag object; Usage-Monitor main and Socratic-Trade #5587 pin the same). Upstream delta: `src/infisicalSettings.ts` adds service-token auth with an exactly-one-credential-form construction guard, plus its tests; `package.json` / `package-lock.json` (version 2.10.0), `CHANGELOG.md` and `README.md` refreshed. `AGENTS.md` carries upstream v2.10.0 wording plus the local Always Tagged commit-prefix clarification below. `APPROVED-DRIFT.patch` is unchanged: `schemas.ts` and `schemas.test.ts` blobs are tag-identical across v2.9.0/v2.10.0 and the patch was verified to apply clean against the v2.10.0 tree.
 - Docs refresh (2026-10-23): `AGENTS.md` copied from upstream `main` at `9c254844b8e6e8ab8a439e75542a8fbf7bb70340` (#402, the one-rule sentence-gap text).  Upstream `main` differs from `v2.9.0` only in `AGENTS.md`, so `src/` and the imported paths above still match the `v2.9.0` release and the pin check is unchanged.
 - Docs refresh (2026-10-27): `AGENTS.md` coordination stanza edited in place, without regenerating the vendor tree, so the vendored copy carries the canonical fleet shape (`~/apps/FLEET-PROTOCOL.md`, `simple-chat`, `simple-board`, `#Work-In-Progress` work topics named `<ID> <subject>`).  Upstream `main` carries the same canonical shape in its own `AGENTS.md` at a later commit; this is a local wording change to the vendored copy only, and `src/` and the imported paths are untouched, so the pin check is unchanged.
 - Docs-only hand-sync (2026-11-13, AFC-786): `AGENTS.md` coordination, peer-request, fleet-header, sentence-gap and verified-seat text follows the reviewed [CTS PR #422](https://github.com/Simple-With-Us/congress-trading-shared/pull/422) source at `642451281a4922d708f1a9ac048eb94c6377911d`, including the [November 11 peer-request ruling](https://simplewithus.zulipchat.com/#narrow/near/639610865) and the current owner-directed header and three-pane sentence-gap rules.  That reviewed head subsequently merged to upstream main as `d8345a5602eec5532ab7f2d93098212398dcbb24`; this row records the original hand-sync provenance.  The immutable `v2.9.0` source release, commit, imported paths, approved source drift and Deno import-map resolution below remain unchanged.
