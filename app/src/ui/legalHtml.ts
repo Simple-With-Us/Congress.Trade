@@ -260,6 +260,7 @@ export const TOS_HTML = shell(
 
 <h2>7. Intellectual property</h2>
 <p>The underlying public financial disclosures are public records.&nbsp; The Service's software, design, compilation, enrichment, and analytics are owned by us or our licensors.&nbsp; Subject to these Terms, we grant you a limited, non-exclusive, non-transferable right to use the Service for your personal or internal business purposes.</p>
+<p><strong>Delivered data.</strong>&nbsp; If you hold a Premium subscription, we grant you a non-exclusive, non-transferable licence to use the data we deliver to you under that subscription (including webhook, SSE, and CSV output) in your own systems for your personal or internal business purposes.&nbsp; You may not resell, sublicense, publicly redistribute, or republish that delivered data, except as expressly permitted in writing.</p>
 
 <h2>8. Third-party data &amp; services</h2>
 <p>The Service relies on third-party sources and providers (including U.S. House/Senate disclosure systems and market-data vendors).&nbsp; We do not control and are not responsible for the accuracy, availability, or content of third-party data or websites.</p>
@@ -310,7 +311,7 @@ export const PRIVACY_HTML = shell(
 <li><strong>Account information</strong> — your email address, and, depending on how you sign in: (Google) your name, profile picture, and Google account identifier; (Apple, "Sign in with Apple") your Apple-assigned user identifier and the name/email you choose to share, which may be an Apple private-relay email address.</li>
 <li><strong>Billing information</strong> — handled by our payment processors.&nbsp; For web purchases, Stripe gives us subscription status and limited metadata (e.g., plan, period end; card last 4 / brand are stored by Stripe, not us).&nbsp; For iOS App Store purchases, Apple gives us subscription/transaction status and an Apple transaction identifier. <strong>We do not collect or store full payment-card numbers, and we never see your Apple ID password or App Store payment method.</strong></li>
 <li><strong>Push notification tokens</strong> — if you enable push alerts in the iOS app, we store the device's Apple Push Notification service (APNs) token so we can deliver alerts to that device.</li>
-<li><strong>Delivery preferences</strong> — watchlist and alert preferences you configure, and, if you set up webhook delivery, the destination URL you provide (we send filing data to that URL; we do not control what the receiving server does with it).</li>
+<li><strong>Delivery preferences</strong> — watchlist and alert preferences you configure, and the delivery settings you create: if you set up webhook delivery, the destination URL you provide, the signing secret we issue for each webhook, and filter lists of tickers and members.&nbsp; We send filing data to the URL you provide; we do not control what the receiving server does with it.</li>
 <li><strong>Usage &amp; technical data</strong> — IP address, device/browser type, pages viewed, and similar log data, used for security, debugging, and reliability, including error and performance reports generated when the Service encounters a problem.</li>
 <li><strong>Communications</strong> — messages you send us (e.g., support email).</li>
 </ul>
