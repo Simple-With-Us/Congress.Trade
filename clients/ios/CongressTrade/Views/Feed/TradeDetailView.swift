@@ -35,10 +35,15 @@ struct TradeDetailView: View {
                         StatusPill(
                             text: trade.transaction.type.label,
                             color: trade.transaction.type.tint,
+                            // CT-1547: one mapping everywhere — buy points up,
+                            // sell points down, matching the trade-side filter
+                            // chip in FeedDashboardView (arrow.up = buy,
+                            // arrow.down = sell).  The pill previously had the
+                            // two directions inverted against the chip.
                             icon: (trade.transaction.type == "B" || trade.transaction.type == "P")
-                                ? "arrow.down.right.circle.fill"
+                                ? "arrow.up.right.circle.fill"
                                 : (trade.transaction.type == "S"
-                                    ? "arrow.up.right.circle.fill"
+                                    ? "arrow.down.right.circle.fill"
                                     : "arrow.left.and.right.circle.fill")
                         )
                         .padding(.top, 4)
@@ -60,7 +65,8 @@ struct TradeDetailView: View {
                                     PoliticianDetailView(
                                         memberId: memberId,
                                         memberName: trade.member.name ?? "Unknown",
-                                        seedPhotoUrl: trade.member.photoUrl
+                                        seedPhotoUrl: trade.member.photoUrl,
+                                        isSheetRoot: false
                                     )
                                 }
                             } else {
@@ -69,7 +75,11 @@ struct TradeDetailView: View {
 
                             DetailRow("Amount", trade.amountLabel)
                             DetailRow("Owner", trade.transaction.owner?.capitalized ?? "Unavailable")
-                            DetailRow("Confidence", "\(Int(((trade.confidence ?? 1.0) * 100).rounded()))%")
+                            // CT-1555: a missing confidence is unknown, not
+                            // 100% — render an em dash.  Clamp to 0...1 so a
+                            // wrong-scale value (e.g. 100 on a 0...100 scale)
+                            // can never print as "10000%".
+                            DetailRow("Confidence", trade.confidence.map { "\(Int((min(max($0, 0), 1) * 100).rounded()))%" } ?? "—")
                         }
 
                         // Hidden outright without a resolved ticker: the empty
@@ -91,7 +101,7 @@ struct TradeDetailView: View {
                         DetailSection("Company Info") {
                             if hasResolvedTicker, let ticker = trade.asset.ticker {
                                 linkedDetailRow("Asset", trade.asset.displayName) {
-                                    TickerDetailView(ticker: ticker)
+                                    TickerDetailView(ticker: ticker, isSheetRoot: false)
                                 }
                             } else {
                                 DetailRow("Asset", trade.asset.displayName)
@@ -192,13 +202,11 @@ struct TradeDetailView: View {
         @ViewBuilder destination: () -> Destination
     ) -> some View {
         NavigationLink(destination: destination()) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                DetailRow(label, value)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.tertiary)
-            }
-            .contentShape(Rectangle())
+            // CT-1546: the chevron renders inside DetailRow's value column,
+            // so this row shares the ledger geometry of the plain rows
+            // around it instead of shifting the value column.
+            DetailRow(label, value, showsChevron: true)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(label): \(value)")
@@ -229,7 +237,7 @@ struct TradeDetailView: View {
         }()
 
         if hasResolvedTicker, let ticker = trade.asset.ticker {
-            NavigationLink(destination: TickerDetailView(ticker: ticker)) {
+            NavigationLink(destination: TickerDetailView(ticker: ticker, isSheetRoot: false)) {
                 HStack(spacing: 6) {
                     Text(display)
                         .font(.largeTitle.weight(.heavy))
