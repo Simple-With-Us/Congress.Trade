@@ -62,7 +62,6 @@ export async function runHouseReconciler(env: Env, now: Date): Promise<void> {
           chamber: 'house',
           filerId: null,
           filerName: `${bulkFiling.first} ${bulkFiling.last}`.trim(),
-          filingType: 'P',
           filedDate: bulkFiling.filingDate,
           sourceUrl: bulkFiling.sourceUrl,
           docKind: 'text_pdf',
