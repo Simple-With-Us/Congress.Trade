@@ -7,8 +7,8 @@
  *   POST /auth/account/delete   -> delete the signed-in account + PII, then sign out
  *   GET  /auth/google/start     -> redirect to Google consent screen
  *   GET  /auth/google/callback  -> verify state, exchange code, create session
- *   POST /auth/magic/request    -> { email } : email a single-use sign-in link
- *   GET  /auth/magic/verify     -> consume token, create session, redirect home
+ *   (Magic-link sign-in was removed in CT-1539: the UI was removed in
+ *   PR #2010 but the email-sending routes stayed mounted with no caller.)
  *   GET  /auth/apple/start      -> redirect to Apple (website SIWA)
  *   POST /auth/apple/callback   -> exchange code, create session, redirect home
  *   POST /auth/apple            -> { identityToken, nonce?, fullName? } : verify
@@ -33,10 +33,8 @@ import {
   getSafeRedirectUrl,
 } from './session.ts';
 import { buildGoogleAuthUrl, exchangeGoogleCode, fetchGoogleProfile } from './google.ts';
-import { upsertUserFromGoogle, upsertUserByEmail, upsertUserFromApple, upsertUserFromX, linkXSubToUser } from './users.ts';
+import { upsertUserFromGoogle, upsertUserFromApple, upsertUserFromX, linkXSubToUser } from './users.ts';
 import { deleteUserAccount } from './deleteAccount.ts';
-import { issueMagicToken, consumeMagicToken, magicLinkEmail } from './magic.ts';
-import { sendEmail } from './email.ts';
 import { constantTimeEqual, randomToken } from './tokens.ts';
 import { resolveEntitlementAsync } from '../billing/entitlement.ts';
 import { billingCapabilitiesAsync } from '../billing/stripe.ts';
@@ -60,7 +58,6 @@ import {
 
 const OAUTH_STATE_COOKIE = 'ct_oauth_state';
 const OAUTH_VERIFIER_COOKIE = 'ct_oauth_code_verifier';
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Public-facing origin for redirects + links (APP_BASE_URL, else request origin). */
 async function baseUrl(c: Context<{ Bindings: Env }>): Promise<string> {
@@ -261,75 +258,6 @@ export function buildAuthRouter(): Hono<{ Bindings: Env }> {
       console.error('google callback failed:', (err as Error).message);
       return c.redirect(`${targetOrigin}/?login=error`);
     }
-  });
-
-  // --- POST /auth/magic/request -------------------------------------------
-  // Always returns ok:true (no account enumeration); `sent` flags delivery.
-  r.post('/magic/request', async (c) => {
-    let body: { email?: unknown };
-    try {
-      body = (await c.req.json()) as { email?: unknown };
-    } catch {
-      return c.json({ error: 'invalid JSON' }, 400);
-    }
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    if (!EMAIL_RE.test(email)) return c.json({ error: 'valid email required' }, 400);
-    // Throttle to stop magic-link email-bombing: per-IP burst cap (10/10min)
-    // checked first and short-circuited so an already-throttled IP can't keep
-    // spending a victim email's separate 5/hr quota while never itself getting
-    // a magic link sent. Fails open if KV is unavailable.
-    const ip = clientIp(c.req.raw, c.env);
-    const ipRl = await rateLimit(c.env, 'magic-ip', ip, 10, 600);
-    if (!ipRl.ok) {
-      return c.json({ error: 'too many requests, please try again later' }, 429, {
-        'Retry-After': String(ipRl.retryAfterSec),
-      });
-    }
-    const emailRl = await rateLimit(c.env, 'magic-email', email, 5, 3600);
-    if (!emailRl.ok) {
-      return c.json({ error: 'too many requests, please try again later' }, 429, {
-        'Retry-After': String(emailRl.retryAfterSec),
-      });
-    }
-    try {
-      const token = await issueMagicToken(c.env, email);
-      const clientParam = new URL(c.req.url).searchParams.get('client');
-      const referer = c.req.header('Referer');
-      let requestOrigin = new URL(c.req.url).origin;
-      if (clientParam === 'ios') {
-        requestOrigin = 'congresstrade://auth';
-      } else if (referer) {
-        try {
-          requestOrigin = new URL(referer).origin;
-        } catch {}
-      }
-      const verifyUrl = `${await baseUrl(c)}/auth/magic/verify?token=${encodeURIComponent(token)}&origin=${encodeURIComponent(requestOrigin)}`;
-      const mail = magicLinkEmail(verifyUrl);
-      await sendEmail(c.env, { to: email, subject: mail.subject, html: mail.html, text: mail.text });
-    } catch (err) {
-      console.error('magic request failed:', (err as Error).message);
-      return c.json({ ok: true, sent: false });
-    }
-    return c.json({ ok: true, sent: true });
-  });
-
-  // --- GET /auth/magic/verify ---------------------------------------------
-  r.get('/magic/verify', async (c) => {
-    const token = new URL(c.req.url).searchParams.get('token') ?? '';
-    const originParam = new URL(c.req.url).searchParams.get('origin') ?? '';
-    const email = token ? await consumeMagicToken(c.env, token) : null;
-
-    const base = await baseUrl(c);
-    const targetOrigin = getSafeRedirectUrl(originParam || undefined, base);
-
-    if (!email) return c.redirect(`${targetOrigin}/?login=expired`);
-    const user = await upsertUserByEmail(c.env, email);
-    const sessionToken = await createSession(c.env, user.id);
-    await setSessionCookie(c, sessionToken);
-    if (targetOrigin.startsWith('congresstrade://')) {
-      return c.redirect(`${targetOrigin}?token=${encodeURIComponent(sessionToken)}`);
-    }
-    return c.redirect(`${targetOrigin}/?login=ok`);
   });
 
   // --- GET /auth/apple/start ----------------------------------------------

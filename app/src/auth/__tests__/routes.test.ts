@@ -173,7 +173,7 @@ describe('auth router', () => {
     expect(res.headers.get('location') ?? '').toContain('twitter.com/i/oauth2/authorize');
   });
 
-  it('POST /magic/request rejects an invalid email', async () => {
+  it('POST /magic/request is 404 — magic-link sign-in was removed (CT-1539)', async () => {
     const app = buildAuthRouter();
     const res = await app.request(
       'http://localhost/magic/request',
@@ -184,7 +184,7 @@ describe('auth router', () => {
       },
       fakeEnv(),
     );
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(404);
   });
 
   it('POST /logout succeeds even without a session', async () => {
