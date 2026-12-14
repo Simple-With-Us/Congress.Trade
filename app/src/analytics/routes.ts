@@ -1217,13 +1217,6 @@ export function buildAnalyticsRouter(): Hono<{ Bindings: Env }> {
       estimatedAmounts: true,
     };
     });
-    // CT-1563: an unknown ticker must not render as a company with zeroed
-    // stats. No securities_ref row and no trades means not found.
-    const ref = (data as { ref?: unknown }).ref;
-    const summary = (data as { summary?: { totalTrades?: number } }).summary;
-    if (ref == null && (summary?.totalTrades ?? 0) === 0) {
-      return c.json({ error: 'ticker not found' }, 404);
-    }
     return c.json(data);
   });
 
