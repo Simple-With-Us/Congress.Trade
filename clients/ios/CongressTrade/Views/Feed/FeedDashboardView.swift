@@ -1472,10 +1472,12 @@ struct ExportCSVSheet: View {
                         Button {
                             showSubscribe = true
                         } label: {
-                            // Owner (2026-08-21): the Apple logo glyph itself
-                            // must be the same near-black as the text, not
-                            // the app-wide blue tint (App.swift).
-                            Label("Subscribe with Apple", systemImage: "apple.logo")
+                            // CT-1644: no Apple logo glyph or 'Subscribe with
+                            // Apple' wording outside an Apple-provided control
+                            // (Apple trademark guidelines); 'Go Premium' with
+                            // sparkles, in the same near-black ink as before
+                            // (owner 2026-08-21).
+                            Label("Go Premium", systemImage: "sparkles")
                                 .foregroundStyle(AppTheme.wordInk)
                         }
                     } else {
