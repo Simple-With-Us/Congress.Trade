@@ -395,7 +395,9 @@ struct TrendsView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(item.ticker), \(item.formattedName ?? "—"), \(item.tradeCount) trades")
+                    .accessibilityLabel(tickerMetric == .dollars
+                        ? "\(item.ticker), \(item.formattedName ?? "—"), \(CompactFormat.usd(item.estVolumeUsd)) estimated volume, \(item.tradeCount) trades"
+                        : "\(item.ticker), \(item.formattedName ?? "—"), \(item.tradeCount) trades")
                     .accessibilityHint("Opens ticker details")
                     if idx < ranked.count - 1 {
                         Divider()
@@ -463,7 +465,7 @@ struct TrendsView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(item.ticker), \(item.priorCount) to \(item.recentCount) trades")
+                    .accessibilityLabel("\(item.ticker), \(item.recentMembers ?? 0) politicians, \(item.priorCount) to \(item.recentCount) trades" + (item.changePct.map { ", up \(Int(round($0 * 100))) percent" } ?? ""))
                     .accessibilityHint("Opens ticker details")
                     if idx < min(7, store.trendingAssets.count - 1) {
                         Divider()
