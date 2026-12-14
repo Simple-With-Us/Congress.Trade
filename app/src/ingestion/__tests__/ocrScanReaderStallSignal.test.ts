@@ -57,7 +57,16 @@ async function setup() {
   const ocrAlert = () => stallSpy.mock.calls.find((c) => (c[1] as { pipeline?: string })?.pipeline === 'ocr_scan_reader')?.[1] as
     | { detail: string; wakeDocId?: string | null }
     | undefined;
-  return { env, scannedBacklog, receipt, tx, ocrAlert };
+  const reviewScan = (docId: string, reason: string, seen: string) => {
+    db.prepare(
+      `INSERT INTO filings (doc_id, chamber, doc_kind, raw_object_key, ingest_status, first_seen_at)
+       VALUES (?, 'house', 'scanned_pdf', ?, 'needs_review', ?)`,
+    ).run(docId, 'raw/' + docId, seen);
+    db.prepare(
+      `INSERT INTO review_queue (doc_id, reason, payload, created_at, resolved) VALUES (?, ?, '{}', ?, 0)`,
+    ).run(docId, reason, seen);
+  };
+  return { env, scannedBacklog, receipt, tx, ocrAlert, reviewScan };
 }
 
 describe('ocr_scan_reader stall alert', () => {
@@ -97,5 +106,23 @@ describe('ocr_scan_reader stall alert', () => {
     const alert = ocrAlert();
     expect(alert!.detail).toContain('in never');
     expect(alert!.detail).toContain('stuck docs: H-2026-1');
+  });
+
+  it('does not page for a read scan that waits on agreement or an owner decision (H-2026-9116423)', async () => {
+    const { env, reviewScan, ocrAlert } = await setup();
+    reviewScan('H-2026-9116423', 'agreement_cascade_unresolved', '2026-12-09T14:04:00.000Z');
+    await sweepPipelineStallAlerts(env, NOW);
+    expect(ocrAlert()).toBeUndefined();
+  });
+
+  it('still pages for a needs_review scan the workers would claim, and names only it', async () => {
+    const { env, reviewScan, ocrAlert } = await setup();
+    reviewScan('H-2026-9116423', 'agreement_cascade_unresolved', '2026-12-09T14:04:00.000Z');
+    reviewScan('H-2026-9116500', 'extract_empty_failure,no_transactions_extracted', '2026-12-09T15:00:00.000Z');
+    await sweepPipelineStallAlerts(env, NOW);
+    const alert = ocrAlert();
+    expect(alert).toBeDefined();
+    expect(alert!.detail).toContain('stuck docs: H-2026-9116500');
+    expect(alert!.detail).not.toContain('H-2026-9116423');
   });
 });
