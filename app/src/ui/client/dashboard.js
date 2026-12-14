@@ -8487,7 +8487,7 @@ function loadTrLag() {
       kpi('Median Lag', (s.medianLagDays == null ? '—' : s.medianLagDays + '<small> days</small>'), 'Middle disclosure lag. ' + lagBasis) +
       kpiRaw(kpiLabel('90<sup>th</sup> Percentile', '90th Pctl', 'P90'), (s.p90LagDays == null ? '—' : s.p90LagDays + '<small> days</small>'), '90% of dated trade rows were filed within this many days. ' + lagBasis) +
       kpiRaw(kpiLabel('&gt;45 Day Lag', '>45d Lag', '>45d'), (s.overFortyFivePct == null ? '—' : (s.overFortyFivePct * 100 < 10 ? (s.overFortyFivePct * 100).toFixed(1) : Math.round(s.overFortyFivePct * 100)) + '<small>%</small>'), 'Share of dated trade rows filed after the 45-day STOCK Act window. ' + lagBasis) +
-      kpi('Trade Rows', s.count || 0, 'Number of dated trade rows with both transaction and official filing dates. Each real-world trade is counted once, however many sources reported it.');
+      kpi('Trade Rows', s.count || 0, 'Number of trade rows with both transaction and official filing dates. Each real-world trade is counted once, however many sources reported it.');
     var dist = s.distribution || [], max = 1; dist.forEach(function (b) { max = Math.max(max, b.count); });
     if (!dist.length || !s.count) { dbox.innerHTML = '<div class="note">No dated filings.</div>'; }
     else dbox.innerHTML = dist.map(function (b) {
