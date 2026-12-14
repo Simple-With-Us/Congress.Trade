@@ -120,12 +120,12 @@ probe "Google OAuth redirect" \
   ""
 echo ""
 
-# --- 5. Magic link request ---------------------------------------------------
+# --- 5. Magic link (removed in CT-1539: routes must stay gone) --------------
 echo "--- Magic Link ---"
-probe "Magic link request" \
+probe "Magic link routes removed" \
   POST "/auth/magic/request" \
-  "200" \
-  '"ok":true.*"sent":(true|false)' \
+  "404" \
+  '' \
   '{"email":"test@example.com"}'
 echo ""
 
