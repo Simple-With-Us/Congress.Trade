@@ -430,7 +430,7 @@ struct MainTabView: View {
 
             DeliveryView()
                 .tabItem {
-                    Label("Delivery", systemImage: "bell.badge")
+                    Label("Delivery", systemImage: "bell")
                 }
                 .tag(AppTab.delivery)
         }
