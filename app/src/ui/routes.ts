@@ -39,6 +39,7 @@ import {
   OG_IMAGE_PNG,
   OG_IMAGE_POLITICIAN_PNG,
   OG_IMAGE_TRENDS_PNG,
+  SERVICE_WORKER_JS,
   SITE_WEBMANIFEST,
   SIMPLE_WITH_US_WEBP,
   SWU_LOGO_WEBP,
@@ -505,6 +506,13 @@ export function buildUiRouter(): Hono<{ Bindings: Env }> {
     c.body(SITE_WEBMANIFEST, 200, {
       'content-type': 'application/manifest+json; charset=utf-8',
       'cache-control': LONG,
+    }));
+  // CT-1639: the service worker script itself is never cached, so updates
+  // propagate on the next visit.
+  r.get('/sw.js', (c) =>
+    c.body(SERVICE_WORKER_JS, 200, {
+      'content-type': 'text/javascript; charset=utf-8',
+      'cache-control': 'no-cache',
     }));
 
   // Static legal pages (required for Stripe Checkout: ToS + Privacy URLs).
