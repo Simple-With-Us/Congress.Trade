@@ -191,7 +191,11 @@ export function buildBillingRouter(): Hono<{ Bindings: Env }> {
         priceId,
         customerId,
         clientReferenceId: user.id,
-        successUrl: `${base}/?checkout=success`,
+        // CT-1527: carry the Checkout Session id back so the return page can
+        // tie the landing to a real paid session; the SPA still re-verifies
+        // the entitlement via /auth/me before celebrating (the webhook is
+        // what actually grants it).
+        successUrl: `${base}/?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
         cancelUrl: `${base}/?checkout=cancel`,
         trialDays: await trialDays(c.env),
         idempotencyKey: stripeOperationKey(`checkout:${plan}`, user.id, requestId.id),

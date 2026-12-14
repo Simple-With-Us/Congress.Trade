@@ -3059,7 +3059,7 @@ describe('dashboard truth + a11y fixes (app review backlog)', () => {
 
   it('does not say in this window under Disclosure Timeliness', () => {
     expect(DASHBOARD_SOURCE).toContain("'Middle disclosure lag. ' + lagBasis");
-    expect(DASHBOARD_SOURCE).toContain("'Number of trade rows with both transaction and official filing dates.'");
+    expect(DASHBOARD_SOURCE).toContain("'Number of trade rows with both transaction and official filing dates. Each real-world trade is counted once, however many sources reported it.'");
     expect(DASHBOARD_SOURCE).not.toContain('Middle disclosure lag in this window');
     expect(DASHBOARD_SOURCE).not.toContain('official filing dates in this window');
     expect(DASHBOARD_SOURCE).toContain("'<div class=\"note\">No dated filings.</div>'");

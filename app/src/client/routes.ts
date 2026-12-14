@@ -13,7 +13,11 @@ import { getCurrentUserFromRequest } from '../auth/session.ts';
 import { resolveEntitlementAsync } from '../billing/entitlement.ts';
 import { normalizeTickerLogoSymbol } from '../ui/tickerLogos.ts';
 import { serveDocumentPdf } from '../delivery/rest.ts';
-import { describeSubscriptionMembers } from '../delivery/subscriptions.ts';
+import {
+  describeSubscriptionMembers,
+  MAX_ACTIVE_SUBSCRIPTIONS_PER_USER,
+  MAX_SUBSCRIPTIONS_PER_USER,
+} from '../delivery/subscriptions.ts';
 import { redeemAppleEntitlementAnonymously } from './entitlements.ts';
 import {
   claimCommandResultSecret,
@@ -431,7 +435,17 @@ export function buildClientRouter(): Hono<{ Bindings: Env }> {
       const user = await requireUser(c);
       const subs = await listUserSubscriptions(c.env, user);
       const memberInfo = await describeSubscriptionMembers(c.env, subs);
-      return c.json({ subscriptions: subs.map((sub) => publicSubscription(sub, false, memberInfo.get(sub.id))) });
+      return c.json({
+        subscriptions: subs.map((sub) => publicSubscription(sub, false, memberInfo.get(sub.id))),
+        // CT-1535: the quota is part of the list response so clients can show
+        // "N of 2 used" before a create attempt hits the 409.
+        quota: {
+          used: subs.length,
+          activeUsed: subs.filter((sub) => sub.active).length,
+          limit: MAX_SUBSCRIPTIONS_PER_USER,
+          activeLimit: MAX_ACTIVE_SUBSCRIPTIONS_PER_USER,
+        },
+      });
     } catch (err) {
       const e = err as ClientInputError;
       return c.json({ error: e.message }, errorStatus(e));
