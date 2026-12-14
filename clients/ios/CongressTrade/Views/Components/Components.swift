@@ -852,15 +852,21 @@ struct LedgerRowLayout: Layout {
 struct DetailRow: View {
     let label: String
     let value: String
+    /// CT-1546: a linked row draws its chevron inside the value column so the
+    /// row keeps the exact geometry of every other row.  Wrapping the row in
+    /// an HStack with a trailing chevron (the old `linkedDetailRow`) shrank
+    /// the width the ledger layout saw and shifted the value column.
+    var showsChevron: Bool = false
 
     /// The cap scales with Dynamic Type: at accessibility sizes a fixed 160pt
     /// column would wrap even short labels to three lines on a wide screen.
     /// It scales identically for every row, so the columns stay aligned.
     @ScaledMetric(relativeTo: .subheadline) private var labelColumnCap: CGFloat = 160
 
-    init(_ label: String, _ value: String) {
+    init(_ label: String, _ value: String, showsChevron: Bool = false) {
         self.label = label
         self.value = value
+        self.showsChevron = showsChevron
     }
 
     var body: some View {
@@ -870,8 +876,15 @@ struct DetailRow: View {
             // looking at, which is worse than an extra line.
             Text(label)
                 .foregroundStyle(.secondary)
-            Text(value)
-                .fontWeight(.medium)
+            HStack(spacing: 6) {
+                Text(value)
+                    .fontWeight(.medium)
+                if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
         }
         .font(.subheadline)
         .accessibilityElement(children: .combine)
