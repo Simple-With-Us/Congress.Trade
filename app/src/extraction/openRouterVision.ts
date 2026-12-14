@@ -546,6 +546,7 @@ export class OpenRouterVisionExtractor implements Extractor {
             },
             body: JSON.stringify({
               model,
+              temperature: 0,
               max_tokens: MAX_TOKENS,
               response_format: structured
                 ? OPENROUTER_EXTRACTION_RESPONSE_FORMAT
@@ -601,6 +602,7 @@ export class OpenRouterVisionExtractor implements Extractor {
                   },
                   body: JSON.stringify({
                     model,
+                    temperature: 0,
                     max_tokens: MAX_TOKENS,
                     response_format: structured
                       ? OPENROUTER_EXTRACTION_RESPONSE_FORMAT
