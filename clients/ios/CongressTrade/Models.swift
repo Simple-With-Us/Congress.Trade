@@ -199,6 +199,22 @@ final class ClientTrade: Decodable, Identifiable {
         var filedDate: String?
         var firstSeenAt: String?
         var sourceUrl: String?
+        /// CT-1519 (additive/optional): STOCK Act timeliness the API now
+        /// sends on the client feed — "on_time" | "late" | "severely_late",
+        /// nil when the filing dates are unknown. lagDays is the whole-day
+        /// disclosure lag behind stockActStatus.
+        var stockActStatus: String?
+        var lagDays: Int?
+
+        /// The late-filing badge text the web renders from the same values
+        /// (dashboardHtml.ts); nil when the filing was on time or unknown.
+        var lateFilingBadge: String? {
+            switch stockActStatus {
+            case "severely_late": return "Severely late filing"
+            case "late": return "Late filing"
+            default: return nil
+            }
+        }
     }
 
     init(id: String, cursor: Int, docId: String, member: Member, asset: Asset, transaction: Transaction, filing: Filing, confidence: Double, source: Source) {
