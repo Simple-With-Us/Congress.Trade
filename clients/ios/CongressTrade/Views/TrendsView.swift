@@ -1170,6 +1170,7 @@ struct TrendKPI: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 10)
         .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
     }
 }
 
