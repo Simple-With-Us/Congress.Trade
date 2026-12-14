@@ -93,7 +93,7 @@ struct TickerDetailView: View {
                                 }
                                 HStack(spacing: 12) {
                                     MetricTile(title: "Members", value: CompactFormat.count(summary.memberCount))
-                                    MetricTile(title: "Est. Volume", value: CompactFormat.usd(summary.estimatedVolumeUsd))
+                                    MetricTile(title: "Est. Volume", value: CompactFormat.estUsd(summary.estimatedVolumeUsd))
                                     MetricTile(title: "Net Flow", value: CompactFormat.usd(summary.estimatedNetFlowUsd))
                                 }
                                 // "Exchanges" read as NYSE/Nasdaq next to the
