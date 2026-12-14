@@ -693,7 +693,10 @@ describe('client API routes', () => {
       auth: { user: null },
       capabilities: {
         feed: true,
-        sse: true,
+        // CT-1520: sse/webhooks follow the caller's entitlement (creating a
+        // subscription requires Premium), so an anonymous caller gets false
+        // for both — not the old misleading sse: true.
+        sse: false,
         webhooks: false,
         commands: false,
         preferences: false,
