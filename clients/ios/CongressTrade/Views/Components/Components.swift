@@ -717,6 +717,7 @@ struct DetailSection<Content: View>: View {
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
+                .accessibilityAddTraits(.isHeader)
             content
         }
         .padding(16)
