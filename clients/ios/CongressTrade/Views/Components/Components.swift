@@ -2284,6 +2284,10 @@ struct LegalFooterLinks: View {
                     .foregroundStyle(.secondary)
                     .buttonStyle(.plain)
                     .tint(Color(uiColor: .secondaryLabel))
+                    // CT-1569: caption2 text is ~13pt tall — far under the
+                    // 44pt tap target for required App Store destinations.
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
         }
     }
