@@ -4,6 +4,14 @@ import { run, all } from '../shared/db.ts';
 import { notifyAdmin } from '../alerts/notify.ts';
 import { insertFilingIfNew } from './watcher.ts';
 
+/** House XML FilingDate is M/D/YYYY; filings.filed_date is ISO YYYY-MM-DD.
+ *  Normalize both to ISO before comparing or every row reads as mutated. */
+function toIsoDate(value: string): string {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value.trim());
+  if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  return value.slice(0, 10);
+}
+
 export async function runHouseReconciler(env: Env, now: Date): Promise<void> {
   const year = Number(
     new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric' }).format(now),
@@ -37,7 +45,7 @@ export async function runHouseReconciler(env: Env, now: Date): Promise<void> {
       orphaned.push(dbFiling.doc_id);
     } else {
       // Check for mutations
-      if (dbFiling.filed_date !== bulkFiling.filingDate || dbFiling.source_url !== bulkFiling.sourceUrl) {
+      if ((bulkFiling.filingDate && toIsoDate(dbFiling.filed_date) !== toIsoDate(bulkFiling.filingDate)) || dbFiling.source_url !== bulkFiling.sourceUrl) {
         mutated.push(`${dbFiling.doc_id} (DB filed_date: ${dbFiling.filed_date}, XML: ${bulkFiling.filingDate} | DB url: ${dbFiling.source_url}, XML: ${bulkFiling.sourceUrl})`);
       }
     }
