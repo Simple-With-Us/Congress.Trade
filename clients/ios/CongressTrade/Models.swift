@@ -30,6 +30,41 @@ struct Entitlement: Decodable {
     /// `premium`, and use this only to choose which "Manage subscription"
     /// surface (App Store vs. Stripe billing portal) to show.
     let source: String?
+    /// CT-1524: the billing dates the API has always returned on the
+    /// entitlement (billing/entitlement.ts) but this model dropped, so no
+    /// surface could tell the user when a trial converts, when Premium
+    /// renews, or that a cancellation is scheduled.  Optional so older
+    /// server responses still decode.
+    let trialing: Bool?
+    let trialEnd: String?
+    let currentPeriodEnd: String?
+    let cancelAtPeriodEnd: Bool?
+
+    /// The one-line billing state for the account / Manage Subscription
+    /// surfaces, e.g. "Trial ends Aug 31", "Renews Sep 14", or
+    /// "Premium until Sep 14 (cancelled)".  Nil when there is nothing
+    /// date-bearing to say.
+    var billingSummary: String? {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        func shortDate(_ iso: String?) -> String? {
+            guard let iso else { return nil }
+            let parser = ISO8601DateFormatter()
+            guard let date = parser.date(from: iso) else { return nil }
+            return formatter.string(from: date)
+        }
+        if trialing == true, let end = shortDate(trialEnd) {
+            return "Trial ends \(end)"
+        }
+        if cancelAtPeriodEnd == true, let end = shortDate(currentPeriodEnd) {
+            return "Premium until \(end) (cancelled)"
+        }
+        if premium, let end = shortDate(currentPeriodEnd) {
+            return "Renews \(end)"
+        }
+        return nil
+    }
 }
 
 struct ClientFeedResponse: Decodable {
@@ -199,6 +234,22 @@ final class ClientTrade: Decodable, Identifiable {
         var filedDate: String?
         var firstSeenAt: String?
         var sourceUrl: String?
+        /// CT-1519 (additive/optional): STOCK Act timeliness the API now
+        /// sends on the client feed — "on_time" | "late" | "severely_late",
+        /// nil when the filing dates are unknown. lagDays is the whole-day
+        /// disclosure lag behind stockActStatus.
+        var stockActStatus: String?
+        var lagDays: Int?
+
+        /// The late-filing badge text the web renders from the same values
+        /// (dashboardHtml.ts); nil when the filing was on time or unknown.
+        var lateFilingBadge: String? {
+            switch stockActStatus {
+            case "severely_late": return "Severely late filing"
+            case "late": return "Late filing"
+            default: return nil
+            }
+        }
     }
 
     init(id: String, cursor: Int, docId: String, member: Member, asset: Asset, transaction: Transaction, filing: Filing, confidence: Double, source: Source) {
@@ -436,6 +487,17 @@ struct MemberDirectoryEntry: Decodable, Identifiable, Hashable {
 
 struct SubscriptionListResponse: Decodable {
     let subscriptions: [Subscription]
+    /// CT-1535: the account's delivery quota, so Create Delivery can show
+    /// "N of 2 used" before a create attempt hits the server's 409.
+    let quota: SubscriptionQuota?
+}
+
+/// Delivery quota for one account (`GET /api/client/v1/subscriptions`).
+struct SubscriptionQuota: Decodable {
+    let used: Int
+    let activeUsed: Int
+    let limit: Int
+    let activeLimit: Int
 }
 
 struct PreferencesResponse: Decodable {

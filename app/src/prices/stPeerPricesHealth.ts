@@ -9,6 +9,7 @@ import { hasConfiguredKeyedEnrichmentProvider } from '../enrichment/service.ts';
 import {
   isTailOnlyPeerPriceBacklog,
   readCorpusLatestPriceDate,
+  stPeerPriceAlertablePendingFromSql,
   stPeerPriceNeverPricedPendingFromSql,
   stPeerPricePendingBindParams,
   stPeerPricePendingBindsForSubqueries,
@@ -405,6 +406,39 @@ export function stPeerPricesMetricsToCheck(metrics: StPeerPricesMetrics): Pipeli
   };
 }
 
+/**
+ * The alertable slice of the pending set: pending tickers carrying no
+ * `price_unavailable` mark (see stPeerPriceAlertablePendingFromSql).  Returns
+ * null when the read fails — the caller then keeps the unfiltered stall
+ * verdict rather than suppressing a possibly real alert on a broken filter.
+ */
+export async function readStPeerPriceAlertablePending(
+  env: Env,
+  now: Date,
+): Promise<{ count: number; sample: string[] } | null> {
+  try {
+    const params = stPeerPricePendingBindParams(now);
+    const from = stPeerPriceAlertablePendingFromSql();
+    const row = await get<{ n: number }>(
+      env.DB,
+      `SELECT COUNT(DISTINCT t.ticker) AS n ${from}`,
+      stPeerPricePendingBindsForSubqueries(params, 1),
+    );
+    const count = Number(row?.n ?? 0);
+    if (count <= 0) return { count: 0, sample: [] };
+    const names = await all<{ ticker: string }>(
+      env.DB,
+      `SELECT DISTINCT t.ticker AS ticker ${from}
+       ORDER BY t.ticker ASC
+       LIMIT 10`,
+      stPeerPricePendingBindsForSubqueries(params, 1),
+    );
+    return { count, sample: names.map((r) => r.ticker) };
+  } catch {
+    return null;
+  }
+}
+
 /** Thin adapter for pipeline loud alerts (stall detector). */
 export async function evaluateStPeerPricesStall(
   env: Env,
@@ -419,5 +453,40 @@ export async function evaluateStPeerPricesStall(
   if (metrics.skip) {
     return { stalled: false, detail: metrics.detail, skip: true };
   }
-  return { stalled: metrics.stalled, detail: metrics.detail };
+  if (!metrics.stalled) {
+    return { stalled: false, detail: metrics.detail };
+  }
+  // Capture-site filter (Jay, Oct 26–27, 2026): a stall whose pending set is
+  // entirely exclusion-list tickers (any price_unavailable stage — not
+  // covered, terminal, or negative-cached names ST cannot price, incl. OTC)
+  // must not produce the Sentry stall capture at all.  A mixed set still
+  // alerts, but the capture names only the priceable tickers.
+  const alertable = await readStPeerPriceAlertablePending(env, now);
+  if (alertable && alertable.count <= 0) {
+    return {
+      stalled: false,
+      detail:
+        `${metrics.pending} ticker(s) pending ST EOD/current prices, all on the peer-price ` +
+        `exclusion list (price_unavailable); stall alert suppressed`,
+    };
+  }
+  if (alertable && alertable.count < metrics.pending) {
+    const excluded = metrics.pending - alertable.count;
+    const sampleSuffix = alertable.sample.length
+      ? `; pending sample: ${alertable.sample.join(', ')}`
+      : '';
+    const idleFor = hoursSinceIso(metrics.lastProgressAt, now);
+    const progressClause = idleFor === 'never'
+      ? `drain progress never (threshold ${stallThresholdHours}h)`
+      : `no drain progress in ${idleFor}h (threshold ${stallThresholdHours}h)`;
+    return {
+      stalled: true,
+      detail:
+        `${alertable.count} priceable ticker(s) still need EOD/current prices from Socratic.Trade` +
+        sampleSuffix +
+        `; ${progressClause}` +
+        `; ${excluded} exclusion-list ticker(s) omitted from this alert`,
+    };
+  }
+  return { stalled: true, detail: metrics.detail };
 }

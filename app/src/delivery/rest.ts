@@ -461,6 +461,20 @@ function isoDateDaysAgo(days: number): string {
 }
 
 /** Escape a text node/attribute value for XML output (RSS feed). */
+/** Compact $k/$M rendering for RSS amounts (CT-1536): the raw disclosure
+ * range integers (e.g. 15001–50000) are meaningless to feed readers. */
+export function formatRssAmount(value: number): string {
+  if (value >= 1_000_000) {
+    const m = value / 1_000_000;
+    return `$${Number.isInteger(m) ? String(m) : m.toFixed(1)}M`;
+  }
+  if (value >= 1_000) {
+    const k = value / 1_000;
+    return `$${Number.isInteger(k) ? String(k) : k.toFixed(1)}k`;
+  }
+  return `$${value}`;
+}
+
 export function xmlEscape(value: unknown): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -984,7 +998,7 @@ export function buildRestRouter(): Hono<{ Bindings: Env }> {
     }
     const built = buildTransactionsQuery(params);
     const rows = await all<
-      FeedTransactionRow & { __chamber?: string | null; __member_name?: string | null }
+      FeedTransactionRow & { __chamber?: string | null; __member_name?: string | null; __party?: string | null }
     >(c.env.DB, built.sql, built.params);
     const origin = new URL(c.req.url).origin;
     const includeBackfill = c.req.query('includeBackfill') === '1' || c.req.query('includeBackfill') === 'true';
@@ -996,15 +1010,23 @@ export function buildRestRouter(): Hono<{ Bindings: Env }> {
       const side = (tx.txType === 'B' || String(tx.txType) === 'P') ? 'bought' : tx.txType === 'S' ? 'sold' : 'traded';
       const what = tx.ticker ?? tx.assetName;
       const title = `${who} ${side} ${what}`;
-      const link = tx.sourceUrl ?? `${origin}/api/filings/${encodeURIComponent(tx.docId)}`;
+      // Link to the trade drawer on the site, not the bare filing API, so
+      // RSS readers land on the same view the app shows (CT-1536).
+      const link = `${origin}/?trade=${encodeURIComponent(tx.id)}`;
       const pubSource = tx.firstSeenAt ?? tx.createdAt;
       const pubDate = pubSource ? new Date(pubSource).toUTCString() : '';
+      const chamberLabel = row.__chamber
+        ? row.__chamber.charAt(0).toUpperCase() + row.__chamber.slice(1)
+        : '';
+      const partyLabel = formatPartyLabel(row.__party) ?? row.__party ?? '';
       const description = [
+        chamberLabel ? `Chamber: ${chamberLabel}` : '',
+        partyLabel ? `Party: ${partyLabel}` : '',
         tx.txDate ? `Trade date: ${tx.txDate}` : '',
         tx.filedDate ? `Filed: ${tx.filedDate}` : '',
         tx.assetName ? `Asset: ${tx.assetName}` : '',
         tx.amountMin != null || tx.amountMax != null
-          ? `Amount: ${tx.amountMin ?? '?'}–${tx.amountMax ?? '?'}`
+          ? `Amount: ${tx.amountMin != null ? formatRssAmount(tx.amountMin) : '?'}–${tx.amountMax != null ? formatRssAmount(tx.amountMax) : '?'}`
           : '',
       ].filter(Boolean).join(' · ');
       return '    <item>\n'

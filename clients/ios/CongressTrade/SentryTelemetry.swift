@@ -39,7 +39,7 @@ enum SentryTelemetry {
                 $0.lifecycle = .trace
             }
             options.enableAppHangTracking = true
-            options.appHangTimeoutInterval = 2.0
+            options.appHangTimeoutInterval = 5.0
             options.enableCaptureFailedRequests = true
             options.failedRequestStatusCodes = [HttpStatusCodeRange(min: 500, max: 599)]
             options.attachScreenshot = false

@@ -63,6 +63,12 @@ function buildAasaDocument(): Record<string, unknown> {
         },
       ],
     },
+    // CT-2324: the iOS entitlement declares webcredentials:congress.trade
+    // (PR #2548); the AASA must carry the matching webcredentials section
+    // or iOS rejects the associated domain.
+    webcredentials: {
+      apps: [IOS_APP_ID],
+    },
   };
 }
 

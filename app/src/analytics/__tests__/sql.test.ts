@@ -141,6 +141,9 @@ describe('SQL fragments', () => {
   it('bracket midpoint guards the open-ended top tier (amount_max IS NULL)', () => {
     expect(BRACKET_MIDPOINT_SQL).toContain('t.amount_max IS NOT NULL');
     expect(BRACKET_MIDPOINT_SQL).toContain('(t.amount_min + t.amount_max) / 2.0');
+    // CT-1531: the open-top fallback only trusts canonical open-ended floors;
+    // a stray non-bracket amount_min (share count, mis-parse) contributes 0.
+    expect(BRACKET_MIDPOINT_SQL).toContain('t.amount_min IN (1000001, 50000001)');
     expect(BRACKET_MIDPOINT_SQL).toContain("t.source = 'competitor_backfill'");
     expect(STOCK_MIDPOINT_SQL).toContain('t.is_option = 1');
   });
