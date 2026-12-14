@@ -2311,7 +2311,7 @@ struct SubscribeWithAppleProminentButton: View {
             )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Subscribe with Apple")
+        .accessibilityLabel("Go Premium")
     }
 }
 
