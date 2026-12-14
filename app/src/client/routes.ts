@@ -606,5 +606,11 @@ export function buildClientRouter(): Hono<{ Bindings: Env }> {
     return c.json({ command: settled }, terminal ? 200 : 202);
   });
 
+  // CT-1691: unknown /api/client/v1 routes answer with the JSON {error}
+  // shape every other client error uses, not Hono's bare text/plain 404 —
+  // the iOS APIErrorResponse decoder falls back to a generic 'Request
+  // failed' for anything that is not that shape.
+  r.notFound((c) => c.json({ error: 'not found' }, 404));
+
   return r;
 }
