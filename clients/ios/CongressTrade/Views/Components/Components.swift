@@ -2282,10 +2282,13 @@ struct LegalFooterLinks: View {
     }
 }
 
-/// High-contrast "Subscribe with Apple" prominent button.
+/// High-contrast "Go Premium" prominent button (CT-1644: no Apple logo
+/// glyph or 'Subscribe with Apple' wording outside an Apple-provided
+/// control — Apple's trademark guidelines reserve the logo for controls
+/// like Sign in with Apple and Apple Pay).
 ///
-/// In Light mode: solid dark background, white text, white Apple logo.
-/// In Dark mode: solid white background, black text, black Apple logo.
+/// In Light mode: solid dark background, white text and symbol.
+/// In Dark mode: solid white background, black text and symbol.
 struct SubscribeWithAppleProminentButton: View {
     var action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
