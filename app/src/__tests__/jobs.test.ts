@@ -23,9 +23,13 @@ const mocks = vi.hoisted(() => ({
   dbRun: vi.fn(),
 }));
 
-vi.mock('../secrets/infisical', () => ({
-  resolveSecrets: mocks.resolveSecrets,
-}));
+vi.mock('../secrets/infisical', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../secrets/infisical.ts')>();
+  return {
+    ...actual,
+    resolveSecrets: mocks.resolveSecrets,
+  };
+});
 vi.mock('../enrichment/service', () => ({
   runEnrichment: mocks.runEnrichment,
   DEFAULT_DAILY_CAP: 230,
