@@ -259,13 +259,19 @@ struct PremiumSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             Button {
-                openURL(CongressTradeAPIClient.appStoreManageSubscriptionsURL)
+                // CT-1525: the in-app StoreKit sheet, not a Safari bounce to
+                // the App Store page (which is only the fallback).
+                Task {
+                    if await CongressTradeStore.presentAppStoreManageSubscriptions() == false {
+                        openURL(CongressTradeAPIClient.appStoreManageSubscriptionsURL)
+                    }
+                }
             } label: {
                 Text("Manage on App Store")
                     .frame(maxWidth: .infinity, minHeight: 50)
             }
             .buttonStyle(.borderedProminent)
-            .accessibilityHint("Opens the App Store subscriptions page")
+            .accessibilityHint("Opens the in-app App Store subscription sheet")
 
             signInOptionalNotice(
                 "It's optional — sign in to use Premium on your other devices, and to set up "
@@ -601,6 +607,12 @@ struct PremiumSheet: View {
         isOpeningManageSubscription = true
         defer { isOpeningManageSubscription = false }
         switch await store.resolveManageSubscriptionURL() {
+        case .appStoreSheet:
+            // CT-1525: native StoreKit sheet; the App Store page is only the
+            // fallback when the sheet cannot be presented.
+            if await CongressTradeStore.presentAppStoreManageSubscriptions() == false {
+                openURL(CongressTradeAPIClient.appStoreManageSubscriptionsURL)
+            }
         case .url(let url):
             openURL(url)
         case .failed(let message):
