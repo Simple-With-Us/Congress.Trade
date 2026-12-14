@@ -240,7 +240,7 @@ struct TrendsView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 TrendKPI(title: "Trades", value: CompactFormat.count(s?.totalTrades))
                 TrendKPI(title: "Politicians", value: CompactFormat.count(s?.uniqueMembers))
-                TrendKPI(title: "Est. Volume", value: CompactFormat.usd(s?.estimatedVolumeUsd))
+                TrendKPI(title: "Est. Volume", value: CompactFormat.estUsd(s?.estimatedVolumeUsd))
                 TrendKPI(
                     title: "Net Flow",
                     value: SignedFlowFormat.usd(s?.estimatedNetFlowUsd),
@@ -248,11 +248,16 @@ struct TrendsView: View {
                 )
                 TrendKPI(title: "Buys", value: CompactFormat.count(s?.buyCount), tint: AppTheme.semanticPositive)
                 TrendKPI(title: "Sells", value: CompactFormat.count(s?.sellCount), tint: AppTheme.semanticNegative)
+                // CT-1532: exchanges are neither buys nor sells; without this
+                // tile Buys + Sells silently fell short of Trades.
+                if let exchangeCount = s?.exchangeCount, exchangeCount > 0 {
+                    TrendKPI(title: "Exchanges", value: CompactFormat.count(exchangeCount))
+                }
             }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 TrendKPI(title: "Trades", value: CompactFormat.count(s?.totalTrades))
                 TrendKPI(title: "Politicians", value: CompactFormat.count(s?.uniqueMembers))
-                TrendKPI(title: "Est. Volume", value: CompactFormat.usd(s?.estimatedVolumeUsd))
+                TrendKPI(title: "Est. Volume", value: CompactFormat.estUsd(s?.estimatedVolumeUsd))
                 TrendKPI(
                     title: "Net Flow",
                     value: SignedFlowFormat.usd(s?.estimatedNetFlowUsd),
@@ -260,6 +265,11 @@ struct TrendsView: View {
                 )
                 TrendKPI(title: "Buys", value: CompactFormat.count(s?.buyCount), tint: AppTheme.semanticPositive)
                 TrendKPI(title: "Sells", value: CompactFormat.count(s?.sellCount), tint: AppTheme.semanticNegative)
+                // CT-1532: exchanges are neither buys nor sells; without this
+                // tile Buys + Sells silently fell short of Trades.
+                if let exchangeCount = s?.exchangeCount, exchangeCount > 0 {
+                    TrendKPI(title: "Exchanges", value: CompactFormat.count(exchangeCount))
+                }
             }
         }
     }
