@@ -137,9 +137,9 @@ struct PoliticianDetailView: View {
                                 } else if perf.scoredCount > 0 {
                                     // Legacy flat trade-date payload
                                     HStack(spacing: 12) {
-                                        MetricTile(title: "Win Rate", value: perf.winRate != nil ? String(format: "%.0f%%", perf.winRate! * 100) : "N/A")
-                                        MetricTile(title: "Avg Excess", value: perf.avgExcess != nil ? String(format: "%+.1f%%", perf.avgExcess! * 100) : "N/A")
-                                        MetricTile(title: "Median Return", value: perf.medianReturn != nil ? String(format: "%+.1f%%", perf.medianReturn! * 100) : "N/A")
+                                        MetricTile(title: "Win Rate", value: perf.winRate != nil ? String(format: "%.0f%%", perf.winRate! * 100) : "—")
+                                        MetricTile(title: "Avg Excess", value: perf.avgExcess != nil ? String(format: "%+.1f%%", perf.avgExcess! * 100) : "—")
+                                        MetricTile(title: "Median Return", value: perf.medianReturn != nil ? String(format: "%+.1f%%", perf.medianReturn! * 100) : "—")
                                     }
                                     Text("Based on \(perf.scoredCount) scored buys out of \(perf.tradeCount).")
                                         .font(.caption)
@@ -247,15 +247,15 @@ struct PoliticianDetailView: View {
             HStack(spacing: 12) {
                 MetricTile(
                     title: "Avg Excess",
-                    value: leg.avgExcess != nil ? String(format: "%+.1f%%", leg.avgExcess! * 100) : "N/A"
+                    value: leg.avgExcess != nil ? String(format: "%+.1f%%", leg.avgExcess! * 100) : "—"
                 )
                 MetricTile(
                     title: "Win Rate",
-                    value: leg.winRate != nil ? String(format: "%.0f%%", leg.winRate! * 100) : "N/A"
+                    value: leg.winRate != nil ? String(format: "%.0f%%", leg.winRate! * 100) : "—"
                 )
                 MetricTile(
                     title: "Median Excess",
-                    value: leg.medianExcess != nil ? String(format: "%+.1f%%", leg.medianExcess! * 100) : "N/A"
+                    value: leg.medianExcess != nil ? String(format: "%+.1f%%", leg.medianExcess! * 100) : "—"
                 )
             }
             Text(matchesTopPerformers
