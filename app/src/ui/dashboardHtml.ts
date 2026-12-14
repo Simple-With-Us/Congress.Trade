@@ -107,6 +107,7 @@ export const DASHBOARD_HTML = /* html */ `<!DOCTYPE html>
 <meta name="description" content="%META_DESCRIPTION%" />
 <link rel="canonical" href="%CANONICAL_URL%" />
 <meta name="theme-color" content="#ffffff" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <!-- Open Graph — placeholders filled server-side from deep-link query
      (?view=trends / ?ticker= / ?member=) so crawlers get the right card. -->
 <meta property="og:type" content="website" />
