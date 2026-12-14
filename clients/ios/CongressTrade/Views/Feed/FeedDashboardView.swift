@@ -1432,13 +1432,19 @@ struct ExportCSVSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    DatePicker("From", selection: $fromDate, displayedComponents: .date)
-                    DatePicker("To", selection: $toDate, displayedComponents: .date)
-                } header: {
-                    Text("Date range")
-                } footer: {
-                    Text("Exports the filtered feed for this range. Premium required.")
+                // CT-1548: gate earlier — a user who cannot export should not
+                // be handed working date pickers for a range they cannot use.
+                // Non-premium sees the Premium explanation + subscribe action
+                // below, in place of the pickers.
+                if store.premiumFeatureAccess {
+                    Section {
+                        DatePicker("From", selection: $fromDate, displayedComponents: .date)
+                        DatePicker("To", selection: $toDate, displayedComponents: .date)
+                    } header: {
+                        Text("Date range")
+                    } footer: {
+                        Text("Exports the filtered feed for this range. Premium required.")
+                    }
                 }
 
                 if let notice {
@@ -1480,11 +1486,14 @@ struct ExportCSVSheet: View {
                                 ProgressView()
                                     .frame(maxWidth: .infinity)
                             } else {
-                                Text("↓ CSV")
-                                    .font(.caption.weight(.bold))
+                                // CT-1548: the sheet's primary action is a
+                                // real button, not a caption-sized "↓ CSV".
+                                Label("Export CSV", systemImage: "arrow.down.doc")
+                                    .font(.headline)
                                     .frame(maxWidth: .infinity)
                             }
                         }
+                        .buttonStyle(.borderedProminent)
                         .disabled(isExporting)
                     }
                 }
@@ -1558,6 +1567,10 @@ struct ShareSheet: UIViewControllerRepresentable {
 /// what gives VoiceOver a real target — a bare tap gesture is invisible to it.
 struct TradeCard: View {
     let trade: ClientTrade
+    /// CT-1551: on a politician's own page the politician line repeats the
+    /// page's subject in every row; hosts there pass false and the row shows
+    /// the asset + trade facts only.
+    var showsPoliticianLine: Bool = true
     var onRowTap: (() -> Void)? = nil
     var onPoliticianTap: (() -> Void)? = nil
     var onTickerTap: (() -> Void)? = nil
@@ -1611,12 +1624,14 @@ struct TradeCard: View {
                         .lineLimit(1)
                 // A plain Text when there is no member to open, so a dead
                 // Button never sits between the finger and the row.
-                } else if let onPoliticianTap {
-                    Button(action: onPoliticianTap) { politicianText }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Opens politician details")
-                } else {
-                    politicianText
+                } else if showsPoliticianLine {
+                    if let onPoliticianTap {
+                        Button(action: onPoliticianTap) { politicianText }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Opens politician details")
+                    } else {
+                        politicianText
+                    }
                 }
             }
 

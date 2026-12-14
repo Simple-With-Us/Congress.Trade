@@ -8,6 +8,11 @@ struct TickerDetailView: View {
     @EnvironmentObject private var store: CongressTradeStore
 
     let ticker: String
+    /// CT-1552: false when pushed onto an existing navigation stack (e.g.
+    /// from Trade Details) — the sheet-style Done button is hidden then,
+    /// because `dismiss()` on a pushed view only pops the stack and
+    /// duplicated the back chevron.
+    var isSheetRoot: Bool = true
 
     @State private var isLoading = true
     @State private var asset: ClientTickerResponse.TickerAsset?
@@ -27,7 +32,18 @@ struct TickerDetailView: View {
                         ProgressView("Loading \(ticker.uppercased())…")
                             .padding(.top, 40)
                     } else if let error = error {
-                        ContentUnavailableView("Error", systemImage: "exclamationmark.triangle", description: Text(error))
+                        // CT-1549: a transient failure must not dead-end the
+                        // sheet — offer Retry like the Trades tab does.
+                        ContentUnavailableView {
+                            Label("Error", systemImage: "exclamationmark.triangle")
+                        } description: {
+                            Text(error)
+                        } actions: {
+                            Button("Retry") {
+                                Task { await loadTicker() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                     } else {
                         // Header
                         VStack(spacing: 12) {
@@ -86,15 +102,28 @@ struct TickerDetailView: View {
                         // Summary
                         if let summary {
                             DetailSection("Trading Summary") {
+                                // CT-1553: these figures are scoped to the
+                                // selected time window (the store forwards
+                                // `selectedTimeRange` to the ticker endpoint);
+                                // caption them so "First Trade" never reads
+                                // as all-time.
+                                Text("Window: \(windowCaption)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                                 HStack(spacing: 12) {
                                     MetricTile(title: "Trades", value: CompactFormat.count(summary.totalTrades))
                                     MetricTile(title: "Buys", value: CompactFormat.count(summary.buyCount))
                                     MetricTile(title: "Sells", value: CompactFormat.count(summary.sellCount))
                                 }
                                 HStack(spacing: 12) {
-                                    MetricTile(title: "Members", value: CompactFormat.count(summary.memberCount))
-                                    MetricTile(title: "Est. Volume", value: CompactFormat.usd(summary.estimatedVolumeUsd))
-                                    MetricTile(title: "Net Flow", value: CompactFormat.usd(summary.estimatedNetFlowUsd))
+                                    // CT-1553: the app says "Politicians"
+                                    // everywhere else (Trends), and Net Flow
+                                    // follows the owner's signed + tinted
+                                    // convention (SignedFlowFormat), not a
+                                    // bare unsigned dollar figure.
+                                    MetricTile(title: "Politicians", value: CompactFormat.count(summary.memberCount))
+                                    MetricTile(title: "Est. Volume", value: CompactFormat.estUsd(summary.estimatedVolumeUsd))
+                                    MetricTile(title: "Net Flow", value: SignedFlowFormat.usd(summary.estimatedNetFlowUsd), tint: SignedFlowFormat.tint(summary.estimatedNetFlowUsd))
                                 }
                                 // "Exchanges" read as NYSE/Nasdaq next to the
                                 // Exchange row two sections up; this is the
@@ -325,16 +354,20 @@ struct TickerDetailView: View {
                         .accessibilityLabel("Share ticker")
                     }
                 }
-                ToolbarItem(placement: AppToolbarPlacement.trailing) {
-                    // Dark legible ink, not the app-wide blue tint (owner
-                    // 2026-08-21); `.tint` is required alongside
-                    // `.foregroundStyle` because the toolbar button style
-                    // re-applies tint over a plain foreground colour.
-                    Button("Done") {
-                        dismiss()
+                // CT-1552: Done only exists at a sheet root; when pushed it
+                // duplicated the back button and dismissed nothing.
+                if isSheetRoot {
+                    ToolbarItem(placement: AppToolbarPlacement.trailing) {
+                        // Dark legible ink, not the app-wide blue tint (owner
+                        // 2026-08-21); `.tint` is required alongside
+                        // `.foregroundStyle` because the toolbar button style
+                        // re-applies tint over a plain foreground colour.
+                        Button("Done") {
+                            dismiss()
+                        }
+                        .foregroundStyle(AppTheme.wordInk)
+                        .tint(AppTheme.wordInk)
                     }
-                    .foregroundStyle(AppTheme.wordInk)
-                    .tint(AppTheme.wordInk)
                 }
             }
             .task {
@@ -432,6 +465,21 @@ struct TickerDetailView: View {
             // If the analytics payload fails, fallback to basic ticker profile
             // without analytics so the drawer still displays gracefully.
             return try await store.fetchTicker(ticker, includeAnalytics: false)
+        }
+    }
+
+    /// CT-1553: friendly name for the analytics window the summary tiles
+    /// are scoped to, derived from the same value the store sends.
+    private var windowCaption: String {
+        switch store.selectedTimeRange.analyticsWindow {
+        case "30d": return "30 Days"
+        case "90d": return "3 Months"
+        case "180d": return "6 Months"
+        case "365d", "1y": return "Year"
+        case "this_cy": return "This Calendar Year"
+        case "last_cy": return "Last Calendar Year"
+        case "all": return "All Time"
+        default: return "Selected Window"
         }
     }
 
