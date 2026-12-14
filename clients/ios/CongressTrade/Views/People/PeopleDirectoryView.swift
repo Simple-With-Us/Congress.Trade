@@ -130,10 +130,16 @@ struct PeopleDirectoryView: View {
                             .accessibilityLabel("Search directory by name, state, or party")
 
                         HStack {
-                            // Truthful by construction: the roster endpoint returns
-                            // every member, so both numbers are real totals — no
-                            // page limit is ever printed here.
-                            Text("\(CompactFormat.count(members.count)) of \(CompactFormat.count(store.members.count)) shown")
+                            // CT-1550: the count line must agree with the pager
+                            // directly below it — a page range when paged, the
+                            // plain matching total when everything fits one page.
+                            // ("381 of 381 shown" above a "1 of 8" pager read as
+                            // a contradiction.)
+                            if pages > 1 {
+                                Text("Showing \(page * pageSize + 1)–\(min((page + 1) * pageSize, members.count)) of \(CompactFormat.count(members.count))")
+                            } else {
+                                Text("\(CompactFormat.count(members.count)) matching")
+                            }
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
                             Spacer(minLength: 0)
