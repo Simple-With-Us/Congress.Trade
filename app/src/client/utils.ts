@@ -216,7 +216,25 @@ export function filtersFromQuery(q: Record<string, string>): TxQueryParams {
     // same `MAX_PUBLIC_TX_OFFSET` depth cap in the `/feed` route below.
     offset: parseIntOrUndef(q.offset),
     source: asTxSource(q.source),
+    // CT-1519: /api/transactions has always accepted stockAct= and owner=;
+    // TxQueryParams and buildTxFilters already apply both — the client feed
+    // parser simply never read them, so client filtering silently ignored
+    // them.
+    stockAct: asStockActStatus(q.stockAct),
+    owner: asOwner(q.owner),
   };
+}
+
+const STOCK_ACT_STATUSES: ReadonlySet<string> = new Set(['on_time', 'late', 'severely_late']);
+
+export function asStockActStatus(v: string | undefined): TxQueryParams['stockAct'] {
+  return v !== undefined && STOCK_ACT_STATUSES.has(v) ? (v as TxQueryParams['stockAct']) : undefined;
+}
+
+const OWNERS: ReadonlySet<string> = new Set(['self', 'spouse', 'joint', 'dependent']);
+
+export function asOwner(v: string | undefined): TxQueryParams['owner'] {
+  return v !== undefined && OWNERS.has(v) ? (v as TxQueryParams['owner']) : undefined;
 }
 
 export function clientLogoUrl(ticker: string | null): string | null {
@@ -274,6 +292,11 @@ export function clientTradeFromRow(row: ClientTradeRow): ClientTrade {
       filedDate: tx.filedDate ?? null,
       firstSeenAt: tx.firstSeenAt ?? null,
       sourceUrl: tx.sourceUrl ?? null,
+      // CT-1519: mapFeedTransaction already computes both from the stored
+      // row (delivery/rows.ts); the client DTO dropped them, so iOS could
+      // not show the late-filing flag the web renders from the same values.
+      stockActStatus: tx.stockActStatus ?? null,
+      lagDays: tx.disclosureLagDays ?? null,
     },
     confidence: tx.confidence,
     source: (tx.source === 'manual' ? 'primary' : tx.source) as "primary" | "seed_dataset",
