@@ -79,6 +79,23 @@ export function stPeerPriceNeverPricedPendingFromSql(): string {
    AND sr.latest_price_date IS NULL`;
 }
 
+/**
+ * Pending rows that may drive the `st_peer_prices` stall ALERT.  The pending
+ * predicate above re-admits a ticker once its negative-cache TTL lapses (the
+ * re-check cadence in service.ts), but a ticker carrying ANY
+ * `price_unavailable` stage has already been classified by the peer-price
+ * exclusion mechanism — ST returned no EOD history for it, its listing went
+ * stale, or it was swept to not-covered / terminal.  Per Jay's Oct 26–27,
+ * 2026 ruling, those persistently pending tickers (OTC and other names ST
+ * legitimately cannot price) are excluded from peer pricing and must not be
+ * flagged as errors, so they never count toward, or get named in, the stall
+ * capture.  Alerting only — pricing selection keeps the TTL re-check cadence.
+ */
+export function stPeerPriceAlertablePendingFromSql(): string {
+  return `${stPeerPricePendingFromSql()}
+   AND COALESCE(sr.price_unavailable, 0) = 0`;
+}
+
 export async function readCorpusLatestPriceDate(env: Env): Promise<string | null> {
   try {
     const row = await get<{ d: string | null }>(

@@ -49,6 +49,11 @@ describe('apple-app-site-association route', () => {
     expect(doc.applinks.details[0].appIDs).toEqual(['CC8UTF7ATG.trade.congress.ios']);
   });
 
+  it('declares webcredentials for the same App ID (CT-2324)', () => {
+    const doc = JSON.parse(AASA_JSON);
+    expect(doc.webcredentials.apps).toEqual(['CC8UTF7ATG.trade.congress.ios']);
+  });
+
   it('matches member, ticker, trade, and view query components', () => {
     const doc = JSON.parse(AASA_JSON);
     const components: Array<Record<string, unknown>> = doc.applinks.details[0].components;

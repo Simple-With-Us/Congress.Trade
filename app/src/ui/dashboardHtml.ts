@@ -685,6 +685,7 @@ ${speedProofSectionHtml('trends')}
     <div class="section" id="subsManage">
       <h3>Delivery</h3>
       <p class="sub" id="subsManageSub">Create signed webhook or SSE deliveries for your account.&nbsp; Secrets are shown once at creation; webhook consumers dedupe on <code>X-Subscription-Id</code> + <code>X-Tx-Id</code>.&nbsp; Pause stops events without removing the delivery; Delete removes it permanently.&nbsp; Edit filters anytime (Premium).</p>
+      <p class="note" id="subsQuota" aria-live="polite" style="margin:8px 0"></p>
       <div id="subsGate" class="note" role="status" aria-live="polite" style="margin:12px 0;padding:12px;border:1px solid var(--border, #ddd);border-radius:8px">
         Sign in to manage Delivery.&#160; Creating a delivery also requires Premium.
       </div>
@@ -1039,11 +1040,13 @@ ${speedProofSectionHtml('admin')}
     <p class="sub" id="pricingSub">The public dashboard stays free. Premium gets you the filing the moment we see it.</p>
     <p class="note" id="pricingProof" style="text-align:center"></p>
     <ul class="feature-list" id="pricingFeatures">
+      <li>Full-history CSV export with ticker, member, type, chamber, and date filters</li>
       <li>Instant filing alerts — signed webhooks (HMAC-verified) to any URL</li>
       <li>Live SSE stream of every new filing — no polling</li>
-      <li>Mobile push notifications and full database CSV exports</li>
+      <li>Proprietary enrichment data in every payload</li>
+      <li>Mobile push notifications when a new filing lands</li>
       <li>Direct access to source PDF files from Congress</li>
-      <li style="opacity:0.8; font-size:0.9em; margin-top:0.5rem">Note: Users can add up to 2 delivery methods (webhooks or SSE streams).</li>
+      <li>Up to two delivery methods (webhooks or SSE streams)</li>
     </ul>
 
     <div class="plan-grid" id="pricingPlans" role="radiogroup" aria-label="Plan">

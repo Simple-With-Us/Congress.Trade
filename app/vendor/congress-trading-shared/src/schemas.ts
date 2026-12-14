@@ -611,6 +611,12 @@ export const ClientFilingSchema = z.object({
   filedDate: z.string().nullable(),
   firstSeenAt: z.string().nullable(),
   sourceUrl: z.string().nullable(),
+  // CT-1519 (additive, optional): STOCK Act timeliness for the filing, so
+  // native clients can render the same late-filing flag the web shows.
+  // Values mirror the backend's StockActStatus union
+  // ('on_time' | 'late' | 'severely_late'); null when dates are unknown.
+  stockActStatus: z.enum(["on_time", "late", "severely_late"]).nullable().optional(),
+  lagDays: z.number().nullable().optional(),
 });
 export type ClientFiling = z.infer<typeof ClientFilingSchema>;
 

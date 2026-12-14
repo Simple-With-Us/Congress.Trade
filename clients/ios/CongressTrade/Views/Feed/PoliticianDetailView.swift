@@ -11,6 +11,12 @@ struct PoliticianDetailView: View {
     /// sheet never flashes a party mascot while `/member/:id` loads, and used
     /// as fallback when that envelope omits `photoUrl`.
     var seedPhotoUrl: String? = nil
+    /// CT-1552: false when this view is pushed onto an existing navigation
+    /// stack (e.g. from Trade Details).  `dismiss()` on a pushed view only
+    /// pops the stack, so a sheet-style Done button is hidden when pushed —
+    /// the back chevron is the way out, and the two no longer pretend to do
+    /// different things.
+    var isSheetRoot: Bool = true
     
     @State private var isLoading = true
     @State private var member: ClientTrade.Member?
@@ -41,7 +47,18 @@ struct PoliticianDetailView: View {
                         }
                         .padding(.top, 24)
                     } else if let error = error {
-                        ContentUnavailableView("Error", systemImage: "exclamationmark.triangle", description: Text(error))
+                        // CT-1549: a transient failure must not dead-end the
+                        // sheet — offer Retry like the Trades tab does.
+                        ContentUnavailableView {
+                            Label("Error", systemImage: "exclamationmark.triangle")
+                        } description: {
+                            Text(error)
+                        } actions: {
+                            Button("Retry") {
+                                Task { await loadProfile() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                     } else if let member = member {
                         // Header
                         VStack(spacing: 12) {
@@ -154,7 +171,7 @@ struct PoliticianDetailView: View {
                                     NavigationLink {
                                         TradeDetailView(trade: trade)
                                     } label: {
-                                        TradeCard(trade: trade)
+                                        TradeCard(trade: trade, showsPoliticianLine: false)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -185,16 +202,20 @@ struct PoliticianDetailView: View {
                         .accessibilityLabel("Share politician")
                     }
                 }
-                ToolbarItem(placement: AppToolbarPlacement.trailing) {
-                    // Dark legible ink, not the app-wide blue tint (owner
-                    // 2026-08-21); `.tint` is required alongside
-                    // `.foregroundStyle` because the toolbar button style
-                    // re-applies tint over a plain foreground colour.
-                    Button("Done") {
-                        dismiss()
+                // CT-1552: Done only exists at a sheet root; when pushed it
+                // duplicated the back button and dismissed nothing.
+                if isSheetRoot {
+                    ToolbarItem(placement: AppToolbarPlacement.trailing) {
+                        // Dark legible ink, not the app-wide blue tint (owner
+                        // 2026-08-21); `.tint` is required alongside
+                        // `.foregroundStyle` because the toolbar button style
+                        // re-applies tint over a plain foreground colour.
+                        Button("Done") {
+                            dismiss()
+                        }
+                        .foregroundStyle(AppTheme.wordInk)
+                        .tint(AppTheme.wordInk)
                     }
-                    .foregroundStyle(AppTheme.wordInk)
-                    .tint(AppTheme.wordInk)
                 }
             }
             .task {

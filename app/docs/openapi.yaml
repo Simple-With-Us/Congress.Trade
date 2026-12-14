@@ -203,7 +203,9 @@ paths:
       tags: [Delivery]
       summary: SSE live stream for a subscription
       description: |
-        Server-Sent Events stream of `trade.new` events. Resume via `?since=`
+        Server-Sent Events stream of `congress.trade` events (the frame's
+        `event:` line is `congress.trade`; the JSON payload's `type` is also
+        `congress.trade`). Resume via `?since=`
         (cursor_seq) or the standard `Last-Event-ID` header; replay is
         gap-free from the full transactions table.  Also carries
         `event: trade.retract` frames (no `id:` line) resumable via
@@ -231,7 +233,7 @@ paths:
           description: Retraction cursor to resume trade.retract frames from (default live tail).
       responses:
         "200":
-          description: text/event-stream of trade.new events (id = cursor_seq).
+          description: text/event-stream of congress.trade events (id = cursor_seq).
           content:
             text/event-stream: {}
         "400": { $ref: "#/components/responses/BadRequest" }
@@ -1203,6 +1205,43 @@ paths:
                   command: { $ref: "#/components/schemas/ClientCommand" }
         "401": { $ref: "#/components/responses/AuthRequired" }
         "404": { $ref: "#/components/responses/NotFound" }
+webhooks:
+  tradeDelivery:
+    post:
+      tags: [Delivery]
+      summary: Webhook delivery of one trade event to a subscriber URL
+      description: |
+        Sent to every active webhook subscription whose filters match, once
+        per trade (and once per retraction).  One delivery carries ONE event
+        under three names integrators may key on — they are the same event,
+        not three events (CT-1533):
+
+        * The JSON body's canonical contract field is `type: "congress.trade"`
+          (from the shared cross-app contract), with the trade in
+          `data.trades` and an idempotency `id`.  Retractions use
+          `type: "trade.retract"`.
+        * The `X-CT-Event` header is `transaction.created` for a new trade
+          and `transaction.retracted` for a retraction.
+        * The body's legacy `event` field is `trade.new` (retractions:
+          `trade.retract`).  It is DEPRECATED: key on `type` instead.  It is
+          kept so existing subscribers keep working.
+
+        The SSE stream (`GET /api/stream`) emits the same event with frame
+        name `congress.trade`.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                type: { type: string, example: congress.trade }
+                event: { type: string, example: trade.new, deprecated: true }
+                id: { type: string }
+                data: { type: object }
+                transaction: { type: object }
+                deliveredAt: { type: string, format: date-time }
+      responses:
+        "200": { description: Any 2xx response acknowledges the delivery. }
 components:
   securitySchemes:
     sessionCookie:

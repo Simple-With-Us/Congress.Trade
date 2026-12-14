@@ -191,13 +191,18 @@ export function granularityFormat(g: Granularity): string {
 
 /**
  * Estimated dollar value of one transaction from its STOCK Act bracket. Uses
- * the bracket midpoint; the open top tier (amount_max IS NULL) falls back to the
- * floor (amount_min); a fully-missing amount contributes 0. THE single source
- * of truth for "$" — every dollar metric interpolates this exact expression.
+ * the bracket midpoint; the open top tier (amount_max IS NULL) falls back to
+ * the floor (amount_min) ONLY when amount_min is a canonical open-ended
+ * bracket floor ($1,000,001 "Over $1,000,000" or $50,000,001 top tier — see
+ * shared/brackets.ts). A null-max row whose amount_min is anything else is a
+ * mis-parse (e.g. a share count that landed in amount_min, CT-1531): it
+ * contributes 0 rather than inventing a "$15" open-top estimate. A
+ * fully-missing amount contributes 0. THE single source of truth for "$" —
+ * every dollar metric interpolates this exact expression.
  */
 const RAW_BRACKET_MIDPOINT_SQL =
   '(CASE WHEN t.amount_max IS NOT NULL THEN (t.amount_min + t.amount_max) / 2.0 ' +
-  'WHEN t.amount_min IS NOT NULL THEN t.amount_min ELSE 0 END)';
+  'WHEN t.amount_min IN (1000001, 50000001) THEN t.amount_min ELSE 0 END)';
 
 /**
  * Estimated dollar value of one transaction from its STOCK Act bracket.

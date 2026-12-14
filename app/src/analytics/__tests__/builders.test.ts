@@ -466,6 +466,16 @@ describe('filing-lag builders', () => {
     expect(q.sql).toContain("t.source = 'competitor_backfill' AND f.filed_date = t.tx_date");
     expect(q.sql).toContain('GROUP BY lag_days');
   });
+  it('histogram and late filers count each real-world trade once (CT-1530 twin dedupe)', () => {
+    // buildCommonFilters carries TWIN_DEDUPE_SQL (shared/tradeIdentity.ts):
+    // a manual+primary twin pair for one disclosed trade must enter the
+    // histogram and the late-filers board once, not twice.
+    const h = buildFilingLagHistogramQuery({ window: '90d' });
+    expect(h.sql).toContain('NOT EXISTS');
+    expect(h.sql).toContain('FROM transactions d');
+    const l = buildLateFilersQuery({ window: '90d' });
+    expect(l.sql).toContain('NOT EXISTS');
+  });
   it('late filers require >= 3 trades and sort by average lag', () => {
     const q = buildLateFilersQuery({ window: 'all' });
     expect(q.sql).toContain('HAVING trade_count >= 3');

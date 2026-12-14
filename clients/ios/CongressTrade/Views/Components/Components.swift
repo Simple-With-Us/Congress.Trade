@@ -615,6 +615,30 @@ enum CompactFormat {
         return "\(sign)$\(String(format: "%.0f", absV))"
     }
 
+    /// Estimate formatting at web parity (CT-1532): the '~' estimate marker
+    /// the web's estUsd() carries, with the web's rounding — 0 decimals in
+    /// the k tier at $10k and up, 1 decimal below it and in the m/b/t tiers.
+    static func estUsd(_ value: Double?) -> String {
+        guard let value else { return "—" }
+        let sign = value < 0 ? "-" : ""
+        let absV = abs(value)
+        let body: String
+        if absV >= 1_000_000_000_000 {
+            body = String(format: "%.1f", absV / 1_000_000_000_000) + "t"
+        } else if absV >= 1_000_000_000 {
+            body = String(format: "%.1f", absV / 1_000_000_000) + "b"
+        } else if absV >= 1_000_000 {
+            body = String(format: "%.1f", absV / 1_000_000) + "m"
+        } else if absV >= 1_000 {
+            body = (absV >= 10_000
+                ? String(format: "%.0f", absV / 1_000)
+                : String(format: "%.1f", absV / 1_000)) + "k"
+        } else {
+            body = String(format: "%.0f", absV)
+        }
+        return "~\(sign)$\(body)"
+    }
+
     /// STOCK Act-style bracket floors/ceilings: `$15k`, `$50k`, `$500k`, `$1m`.
     static func usdBracket(_ value: Int) -> String {
         usd(Double(value))
@@ -828,15 +852,21 @@ struct LedgerRowLayout: Layout {
 struct DetailRow: View {
     let label: String
     let value: String
+    /// CT-1546: a linked row draws its chevron inside the value column so the
+    /// row keeps the exact geometry of every other row.  Wrapping the row in
+    /// an HStack with a trailing chevron (the old `linkedDetailRow`) shrank
+    /// the width the ledger layout saw and shifted the value column.
+    var showsChevron: Bool = false
 
     /// The cap scales with Dynamic Type: at accessibility sizes a fixed 160pt
     /// column would wrap even short labels to three lines on a wide screen.
     /// It scales identically for every row, so the columns stay aligned.
     @ScaledMetric(relativeTo: .subheadline) private var labelColumnCap: CGFloat = 160
 
-    init(_ label: String, _ value: String) {
+    init(_ label: String, _ value: String, showsChevron: Bool = false) {
         self.label = label
         self.value = value
+        self.showsChevron = showsChevron
     }
 
     var body: some View {
@@ -846,8 +876,15 @@ struct DetailRow: View {
             // looking at, which is worse than an extra line.
             Text(label)
                 .foregroundStyle(.secondary)
-            Text(value)
-                .fontWeight(.medium)
+            HStack(spacing: 6) {
+                Text(value)
+                    .fontWeight(.medium)
+                if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
         }
         .font(.subheadline)
         .accessibilityElement(children: .combine)
@@ -1450,7 +1487,7 @@ struct AccountQuickMenu: View {
             .disabled(isOpeningManageSubscription)
             .accessibilityHint(
                 store.entitlementSource == "apple"
-                    ? "Opens the App Store subscriptions page"
+                    ? "Opens the in-app App Store subscription sheet"
                     : "Opens the Congress.Trade billing portal"
             )
             if let manageSubscriptionError {
@@ -1477,6 +1514,13 @@ struct AccountQuickMenu: View {
         isOpeningManageSubscription = true
         defer { isOpeningManageSubscription = false }
         switch await store.resolveManageSubscriptionURL() {
+        case .appStoreSheet:
+            // CT-1525: native StoreKit sheet; the App Store page is only the
+            // fallback when the sheet cannot be presented.
+            if await CongressTradeStore.presentAppStoreManageSubscriptions() == false {
+                isPresented = false
+                openURL(CongressTradeAPIClient.appStoreManageSubscriptionsURL)
+            }
         case .url(let url):
             isPresented = false
             openURL(url)

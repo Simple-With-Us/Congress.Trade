@@ -13,7 +13,11 @@ import { getCurrentUserFromRequest } from '../auth/session.ts';
 import { resolveEntitlementAsync } from '../billing/entitlement.ts';
 import { normalizeTickerLogoSymbol } from '../ui/tickerLogos.ts';
 import { serveDocumentPdf } from '../delivery/rest.ts';
-import { describeSubscriptionMembers } from '../delivery/subscriptions.ts';
+import {
+  describeSubscriptionMembers,
+  MAX_ACTIVE_SUBSCRIPTIONS_PER_USER,
+  MAX_SUBSCRIPTIONS_PER_USER,
+} from '../delivery/subscriptions.ts';
 import { redeemAppleEntitlementAnonymously } from './entitlements.ts';
 import {
   claimCommandResultSecret,
@@ -105,18 +109,25 @@ export function buildClientRouter(): Hono<{ Bindings: Env }> {
 
   r.get('/bootstrap', async (c) => {
     const user = await getCurrentUserFromRequest(c);
+    const entitlement = await resolveEntitlementAsync(c.env, user);
+    // CT-1520: capabilities must describe what THIS caller can actually do.
+    // Creating an SSE or webhook subscription requires a Premium user
+    // (client/commands.ts gates create_subscription on isPremiumUserAsync
+    // before the delivery-type branch), so both flags follow entitlement,
+    // not mere sign-in.
+    const premium = Boolean(entitlement?.premium);
     return c.json({
       serverTime: new Date().toISOString(),
       auth: {
         user: user
           ? { id: user.id, email: user.email, name: user.name, picture: user.picture }
           : null,
-        entitlement: await resolveEntitlementAsync(c.env, user),
+        entitlement,
       },
       capabilities: {
         feed: true,
-        sse: true,
-        webhooks: Boolean(user),
+        sse: premium,
+        webhooks: premium,
         commands: Boolean(user),
         preferences: Boolean(user),
       },
@@ -125,6 +136,8 @@ export function buildClientRouter(): Hono<{ Bindings: Env }> {
         trade: '/api/client/v1/trade/:id',
         ticker: '/api/client/v1/ticker/:ticker',
         member: '/api/client/v1/member/:memberIdOrName',
+        me: '/api/client/v1/me',
+        documents: '/api/client/v1/documents/:docId/pdf',
         commands: '/api/client/v1/commands',
         preferences: '/api/client/v1/preferences',
         subscriptions: '/api/client/v1/subscriptions',
@@ -139,7 +152,16 @@ export function buildClientRouter(): Hono<{ Bindings: Env }> {
 
   r.get('/me', async (c) => {
     const user = await getCurrentUserFromRequest(c);
-    return c.json({ user, entitlement: await resolveEntitlementAsync(c.env, user) });
+    // CT-1518: return the same 4-field public projection as /bootstrap and
+    // auth's publicUser() — never the raw User record, which carries
+    // googleSub, appleSub, stripeCustomerId and stripeSubscriptionId that
+    // the native client does not need (openapi.yaml documents PublicUser).
+    return c.json({
+      user: user
+        ? { id: user.id, email: user.email, name: user.name, picture: user.picture }
+        : null,
+      entitlement: await resolveEntitlementAsync(c.env, user),
+    });
   });
 
   r.get('/feed', async (c) => {
@@ -413,7 +435,17 @@ export function buildClientRouter(): Hono<{ Bindings: Env }> {
       const user = await requireUser(c);
       const subs = await listUserSubscriptions(c.env, user);
       const memberInfo = await describeSubscriptionMembers(c.env, subs);
-      return c.json({ subscriptions: subs.map((sub) => publicSubscription(sub, false, memberInfo.get(sub.id))) });
+      return c.json({
+        subscriptions: subs.map((sub) => publicSubscription(sub, false, memberInfo.get(sub.id))),
+        // CT-1535: the quota is part of the list response so clients can show
+        // "N of 2 used" before a create attempt hits the 409.
+        quota: {
+          used: subs.length,
+          activeUsed: subs.filter((sub) => sub.active).length,
+          limit: MAX_SUBSCRIPTIONS_PER_USER,
+          activeLimit: MAX_ACTIVE_SUBSCRIPTIONS_PER_USER,
+        },
+      });
     } catch (err) {
       const e = err as ClientInputError;
       return c.json({ error: e.message }, errorStatus(e));
