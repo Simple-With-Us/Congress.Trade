@@ -112,6 +112,7 @@ export const DASHBOARD_HTML = /* html */ `<!DOCTYPE html>
      (?view=trends / ?ticker= / ?member=) so crawlers get the right card. -->
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Congress.Trade" />
+<meta property="og:locale" content="en_US" />
 <meta property="og:title" content="%OG_TITLE%" />
 <meta property="og:description" content="%OG_DESCRIPTION%" />
 <meta property="og:url" content="%OG_URL%" />
