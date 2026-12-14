@@ -795,8 +795,8 @@ struct TrendsView: View {
                                     Text(c.ticker ?? "—")
                                         .font(.caption.weight(.bold))
                                     StatusPill(
-                                        text: c.txType == "B" ? "Buy" : (c.txType == "S" ? "Sell" : "Exchange"),
-                                        color: c.txType == "B" ? AppTheme.semanticPositive : (c.txType == "S" ? AppTheme.semanticNegative : .blue),
+                                        text: (c.txType == "B" || c.txType == "P") ? "Buy" : (c.txType == "S" ? "Sell" : (c.txType == "E" ? "Exchange" : c.txType)),
+                                        color: (c.txType == "B" || c.txType == "P") ? AppTheme.semanticPositive : (c.txType == "S" ? AppTheme.semanticNegative : .blue),
                                         compact: true
                                     )
                                 }
