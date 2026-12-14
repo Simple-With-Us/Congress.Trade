@@ -306,6 +306,7 @@ struct TickerDetailView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Recent Trades")
                                 .font(.headline)
+                                .accessibilityAddTraits(.isHeader)
                                 .padding(.horizontal, 16)
 
                             LazyVStack(spacing: 12) {
