@@ -279,6 +279,7 @@ struct TrendsView: View {
             HStack(alignment: .center, spacing: 8) {
                 Text("Buys vs Sells")
                     .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 Picker("Metric", selection: $volumeMetric) {
                     ForEach(VolumeChartMetric.allCases) { metric in
@@ -851,6 +852,7 @@ struct TrendsView: View {
             if let late = lag.topLateFilers, !late.isEmpty {
                 Text("Slowest to File")
                     .font(.subheadline.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
                     .padding(.top, 6)
                 VStack(spacing: 0) {
                     ForEach(Array(late.prefix(6).enumerated()), id: \.element.id) { idx, f in
@@ -1181,6 +1183,7 @@ struct LatencyComparisonView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Speed vs. Data Providers")
                 .font(.headline)
+                .accessibilityAddTraits(.isHeader)
                 .padding(.top, 10)
             Text("Live new imports only (seed/historical backfills excluded). Matched against provider feeds even if the gap is minutes or up to about two weeks either way.")
                 .font(.caption)
