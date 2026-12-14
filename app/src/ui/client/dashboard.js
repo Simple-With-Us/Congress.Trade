@@ -10092,7 +10092,11 @@ function verifyCheckoutEntitlement(attempt) {
       showToast('Payment received — activation is taking longer than usual.  Refresh in a minute; if Premium still has not appeared, contact support.', true);
     }
   }).catch(function () {
-    if (attempt < 9) setTimeout(function () { verifyCheckoutEntitlement(attempt + 1); }, 1500);
+    if (attempt < 9) {
+      setTimeout(function () { verifyCheckoutEntitlement(attempt + 1); }, 1500);
+    } else {
+      showToast('Payment received — activation is taking longer than usual.  Refresh in a minute; if Premium still has not appeared, contact support.', true);
+    }
   });
 }
 function handleAuthQueryParams() {
