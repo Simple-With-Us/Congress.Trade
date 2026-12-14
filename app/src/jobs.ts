@@ -51,9 +51,7 @@ import {
   peerPriceDrainMadeProgress,
   recordPeerPriceDrainProgress,
 } from './prices/peerPriceDrainProgress.ts';
-// NOTE: runHouseReconciler (./ingestion/houseReconciler) is intentionally not
-// imported here yet -- it is reserved for future scheduled-job wiring. Importing
-// it unused would trip noUnusedLocals (enabled in this PR).
+import { runHouseReconciler } from './ingestion/houseReconciler.ts';
 
 /**
  * Per-lane KV date stamps. Two flavors:
@@ -1054,6 +1052,19 @@ export async function maybeRunDailyFilerJobs(env: Env, now = new Date()): Promis
   } catch (err) {
     console.warn('ticker backfill failed:', (err as Error).message);
   }
+  if (await dailyBudgetExceeded(env, 'house reconciler')) return 'budget';
+
+  try {
+    // CT-1562: the House reconciler was written but never scheduled, so
+    // missed House filings were only caught by manual recovery endpoints.
+    // It diffs the DB against the official bulk XML index and re-enqueues
+    // missed docs itself (insertFilingIfNew inside runHouseReconciler).
+    await runHouseReconciler(env, now);
+    console.log('house reconciler: ran');
+  } catch (err) {
+    console.warn('house reconciler failed:', (err as Error).message);
+  }
+
   // Stamp-on-success for the filer lane. See LANE_KEY_PREFIX block at the
   // top of this file for why this is set ONLY after identity + photos +
   // committees + ticker backfill all reached this point.
