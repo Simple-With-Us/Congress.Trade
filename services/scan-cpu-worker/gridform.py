@@ -367,6 +367,47 @@ def _median(values: Sequence[float]) -> float:
     return float(ordered[len(ordered) // 2])
 
 
+def _split_bar_span(
+    gray: np.ndarray,
+    xs: Sequence[int],
+    bar_bottom: int,
+    first_rule: int,
+    pitch: float,
+    edges: Sequence[int],
+) -> List[int]:
+    """Rows between the trust bar and the first solid rule, found from type marks.
+
+    A short page (H-2026-9116437 page 11) can have two rows under the bar
+    split only by a broken rule, a span that is neither one nor two pitches,
+    and both rows were dropped. Each transaction row carries one X in the
+    Purchase/Sale/Exchange columns, so the marks' y-centres give the rows.
+    """
+    span = first_rule - bar_bottom
+    if span <= pitch * 1.35 or span > pitch * 4.5:
+        return []
+    if any(bar_bottom + 8 < edge < first_rule - 8 for edge in edges):
+        return []
+    import cv2
+
+    x0, x1 = int(xs[2]) + 3, int(xs[5]) - 3
+    if x1 - x0 < 10:
+        return []
+    region = (gray[bar_bottom + 3:first_rule - 3, x0:x1] < 160).astype(np.uint8)
+    # Drop the column rules so only the marks stay as components.
+    region[:, region.mean(axis=0) > 0.5] = 0
+    count, _labels, stats, centroids = cv2.connectedComponentsWithStats(region, 8)
+    centres = sorted(
+        float(centroids[k][1]) + bar_bottom + 3
+        for k in range(1, count)
+        if 6 <= stats[k][cv2.CC_STAT_HEIGHT] <= pitch * 0.6 and 6 <= stats[k][cv2.CC_STAT_WIDTH] <= pitch * 0.6
+    )
+    rows = _cluster([int(c) for c in centres], int(pitch * 0.35))
+    if len(rows) < 2:
+        return []
+    cuts = [int(round((a + b) / 2)) for a, b in zip(rows, rows[1:])]
+    return [bar_bottom + 1, *cuts]
+
+
 def row_bands(gray: np.ndarray, xs: Sequence[int]) -> Tuple[List[Tuple[int, int]], int]:
     """Amount-column rules. A stable pitch fills faint multi-row gaps.
 
@@ -433,6 +474,8 @@ def row_bands(gray: np.ndarray, xs: Sequence[int]) -> Tuple[List[Tuple[int, int]
                 nxt = min((edge for edge in edges if edge > bottom + 8), default=None)
                 if nxt is not None and abs(nxt - bottom - pitch) <= pitch * 0.45:
                     edges.append(bottom + 1)
+    if first_bar is not None and data_rules and pitch > 0:
+        edges.extend(_split_bar_span(gray, xs, first_bar, data_rules[0], pitch, edges))
     # A row rule that touches a trust bar is absorbed into the bar. Keep the
     # one-pitch rows above and below it when the asset column still has ink.
     if pitch > 0 and bars:
@@ -912,7 +955,48 @@ def _plan_columns(gray: np.ndarray) -> Optional[ColumnFit]:
     return None
 
 
-def read_grid_page(gray: np.ndarray, boxes: Sequence[OcrBox], page: int = 1) -> Optional[List[GridRow]]:
+OWNER_CODE = {"joint": "JT", "spouse": "SP", "dependent": "DC", "self": "SELF"}
+
+
+def _cell_boxes(gray: np.ndarray, xs: Sequence[int], top: int, bot: int, ocr) -> List[OcrBox]:
+    """OCR the owner, asset, and two date cells of one grid row on their own."""
+    import cell_ocr
+
+    height, width = gray.shape[:2]
+
+    def crop(x0: int, x1: int, inset: int) -> np.ndarray:
+        left, right = cell_ocr.cell_span(gray, top, bot, x0, x1)
+        return gray[max(0, top + inset):min(height, bot - inset), max(0, left):min(width, right + 1)]
+
+    out: List[OcrBox] = []
+    owner = cell_ocr.read_owner(crop(int(xs[0]), int(xs[1]), 2), _owner, ocr)
+    if owner:
+        out.append(OcrBox(int(xs[0]) + 2, top + 2, int(xs[1]) - 2, bot - 2, OWNER_CODE[owner], 0.9))
+    asset = cell_ocr.read_asset(crop(int(xs[1]), int(xs[2]), 1), ocr)
+    if asset:
+        out.append(OcrBox(int(xs[1]) + 2, top + 2, int(xs[2]) - 6, bot - 2, asset, 0.9))
+    for left, right in ((int(xs[7]), int(xs[8])), (int(xs[8]), int(xs[9]))):
+        _raw, iso = cell_ocr.read_date(crop(left, right, 2), _parse_date, ocr)
+        if iso:
+            out.append(OcrBox(left + 2, top + 2, right - 2, bot - 2, f"{iso[5:7]}/{iso[8:10]}/{iso[2:4]}", 0.9))
+    return out
+
+
+def has_any_mark(marks: ClassifiedMarks) -> bool:
+    return marks.type_reason != "unmarked" or marks.amount_reason != "unmarked" or bool(marks.cap_gains)
+
+
+def read_grid_page(
+    gray: np.ndarray,
+    boxes: Sequence[OcrBox],
+    page: int = 1,
+    cell_ocr_fn=None,
+) -> Optional[List[GridRow]]:
+    """Read one grid page.
+
+    With cell_ocr_fn, each marked row's owner, asset, and date cells are read
+    on their own and replace the full-page words in that row.
+    """
     if gray.ndim == 3:
         gray = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY)
     height = gray.shape[0]
@@ -936,6 +1020,12 @@ def read_grid_page(gray: np.ndarray, boxes: Sequence[OcrBox], page: int = 1) -> 
             if early.size and float((early < 200).mean(axis=1).max()) > 0.22:
                 return []
     rows: List[GridRow] = []
+    owner_sigs: List[Optional[np.ndarray]] = []
+    cell_xs: Sequence[int] = xs
+    if cell_ocr_fn is not None and bands:
+        import cell_ocr
+
+        cell_xs = cell_ocr.snap_rules(gray, xs, bands[0][0], bands[-1][1])
     for top, bot in bands:
         scores: List[float] = []
         for column in range(2, 20):
@@ -950,6 +1040,10 @@ def read_grid_page(gray: np.ndarray, boxes: Sequence[OcrBox], page: int = 1) -> 
             scores.append(_match_cell(cell, template))
         marks = classify_mark_scores(scores)
         in_band = [box for box in boxes if top <= (box.y0 + box.y1) / 2 <= bot]
+        if cell_ocr_fn is not None and has_any_mark(marks):
+            cells = _cell_boxes(gray, cell_xs, top, bot, cell_ocr_fn)
+            if cells:
+                in_band = cells
         asset, asset_conf = asset_text(in_band, xs)
         owners = [owner for owner in (_owner(box.text) for box in in_band if box.x1 <= xs[1] + 12) if owner]
         trade_left, trade_right, notif_right = xs[7], xs[8], xs[9]
@@ -996,6 +1090,11 @@ def read_grid_page(gray: np.ndarray, boxes: Sequence[OcrBox], page: int = 1) -> 
         confidence = row_confidence(marks, asset_conf, trade_date is not None, asset)
         ticker, asset = split_bare_ticker(asset, 1 if fit.kind == "official" else 2)
         cleaned = clean_grid_asset_name(asset)
+        if cell_ocr_fn is not None:
+            import cell_ocr
+
+            ox0, ox1 = cell_ocr.cell_span(gray, top, bot, int(cell_xs[0]), int(cell_xs[1]))
+            owner_sigs.append(cell_ocr.glyph_signature(gray[top + 2:bot - 2, ox0:ox1 + 1]))
         rows.append(GridRow(
             asset_name=cleaned or asset or f"(unreadable asset p{page})",
             owner=owners[0] if owners else None,
@@ -1012,4 +1111,12 @@ def read_grid_page(gray: np.ndarray, boxes: Sequence[OcrBox], page: int = 1) -> 
             is_option=asset.upper().startswith(("PUT/", "CALL/")),
             ticker=ticker,
         ))
+    if cell_ocr_fn is not None and len(owner_sigs) == len(rows):
+        import cell_ocr
+
+        filled = cell_ocr.fill_by_likeness([row.owner for row in rows], owner_sigs)
+        for row, owner in zip(rows, filled):
+            if owner and not row.owner:
+                row.owner = owner
+                row.note = f"{row.note}; owner matched to a read owner cell"
     return rows
