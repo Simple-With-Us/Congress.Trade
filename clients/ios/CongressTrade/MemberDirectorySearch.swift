@@ -292,7 +292,6 @@ struct AssetDirectoryView: View {
             ScrollView {
                     VStack(spacing: 8) {
                         AssetSearchField(text: $searchText, focused: $searchFocused)
-                            .accessibilityLabel("Search assets by ticker or company name")
 
                         HStack {
                             // Truthful by construction: the roster endpoint returns
@@ -493,7 +492,9 @@ private struct AssetSearchField: View {
             Image(systemName: "magnifyingglass")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             TextField("Ticker or company…", text: $text)
+                .accessibilityLabel("Search assets by ticker or company name")
                 .neverAutocapitalized()
                 .autocorrectionDisabled()
                 .font(.subheadline)

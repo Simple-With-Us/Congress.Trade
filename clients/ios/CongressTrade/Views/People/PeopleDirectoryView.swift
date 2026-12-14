@@ -127,7 +127,6 @@ struct PeopleDirectoryView: View {
                 ScrollView {
                     VStack(spacing: 8) {
                         PeopleSearchField(text: $searchText, focused: $searchFocused)
-                            .accessibilityLabel("Search directory by name, state, or party")
 
                         HStack {
                             // CT-1550: the count line must agree with the pager
@@ -325,7 +324,9 @@ private struct PeopleSearchField: View {
             Image(systemName: "magnifyingglass")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             TextField("Name, state, party… e.g. CA Ro", text: $text)
+                .accessibilityLabel("Search directory by name, state, or party")
                 .neverAutocapitalized()
                 .autocorrectionDisabled()
                 .font(.subheadline)
