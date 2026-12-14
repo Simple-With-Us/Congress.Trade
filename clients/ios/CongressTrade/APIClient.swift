@@ -1032,10 +1032,15 @@ final class CongressTradeAPIClient {
         request.cachePolicy = Self.cachePolicy(for: url)
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "accept")
-        // congress.trade sits behind a Cloudflare managed challenge that 502s
-        // some non-browser UAs.  A Safari iOS UA reaches the app.
+        // CT-1647: send an honest app UA.  The old comment claimed Cloudflare
+        // 502s non-browser UAs, but app-style UAs reach the API fine (verified
+        // live from the finding), and the spoofed, frozen Safari string made
+        // native traffic indistinguishable from web Safari in logs, rate-limit
+        // rules and abuse triage.
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+        let appBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
         request.setValue(
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+            "Congress.Trade-iOS/\(appVersion) (\(appBuild))",
             forHTTPHeaderField: "User-Agent"
         )
         try interceptor.intercept(&request)
