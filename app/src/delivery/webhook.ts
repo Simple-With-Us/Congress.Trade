@@ -354,7 +354,12 @@ export async function dispatchWebhook(
   return fanOutWebhook(env, msg, visit, lease);
 }
 
-/** One webhook POST's identity and body (trade.new or trade.retract). */
+/** One webhook POST's identity and body.  The canonical event contract
+ * is the shared `congress.trade` payload (`type: 'congress.trade'` for a new
+ * trade, `trade.retract` for a retraction); the `X-CT-Event` header carries
+ * `transaction.created` / `transaction.retracted`, and the body's legacy
+ * `event` field (`trade.new`) is kept for existing subscribers and is
+ * deprecated — see app/docs/openapi.yaml (CT-1533). */
 interface WebhookEvent {
   /** deliveries.tx_id / outbox key: the tx id, or 'retract:<seq>'. */
   key: string;
