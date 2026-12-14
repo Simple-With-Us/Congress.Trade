@@ -759,6 +759,16 @@ export function buildRestRouter(): Hono<{ Bindings: Env }> {
       sort: asTxSort(q.sort),
       limit: parseIntOrUndef(q.limit),
     };
+    // CT-1664: same scoped default the client feed already has — a bare
+    // public-pager call (no `since`, no explicit `order`) is a "latest
+    // trades" snapshot, not a forward-cursor walk.  buildTransactionsQuery's
+    // own default stays cursor_seq ASC for the paging contract its other
+    // callers rely on; without this, the public API's first page is the
+    // oldest rows in the corpus — the 2020 seed_dataset bulk import — ahead
+    // of every real filing.
+    if (params.since === undefined && params.order === undefined) {
+      params.order = 'desc';
+    }
     // Anti-scrape guards (src/security/botDefense.ts). The pager stays public
     // for humans; depth + daily row budgets make walking the whole corpus via
     // offset/since the job of Premium CSV export (authenticated) instead.
