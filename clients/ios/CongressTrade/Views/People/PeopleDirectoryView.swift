@@ -209,8 +209,10 @@ struct PeopleDirectoryView: View {
                             }
                         }
 
-                            directoryPager(page: page, pages: pages)
-                                .padding(.top, 4)
+                            if pages > 1 || pageSlice(of: members, page: page).count > 8 {
+                                directoryPager(page: page, pages: pages)
+                                    .padding(.top, 4)
+                            }
                         }
                     }
                     .padding(.horizontal, 16)
