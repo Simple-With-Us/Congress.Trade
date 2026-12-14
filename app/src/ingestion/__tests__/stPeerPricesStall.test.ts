@@ -227,6 +227,63 @@ describe('st_peer_prices stall detector', () => {
     expect(result.alerted).not.toContain('st_peer_prices');
   });
 
+  it('does not alert when every pending ticker is on the peer-price exclusion list', async () => {
+    const { captureMessage } = await import('../../deno/sentry.ts');
+    // Stage-2 (repeat not-found) marks whose 30-day re-check TTL has lapsed:
+    // the tickers are pending again for pricing, but they are exclusion-list
+    // names and must not produce the stall capture.
+    for (let i = 1; i <= 6; i++) seedTrade(`EXCL${i}`);
+    const stmt = db.prepare(
+      `INSERT INTO securities_ref (ticker, price_unavailable, price_checked_at, price_unavailable_reason, source)
+       VALUES (?, 2, '2026-08-01T00:00:00.000Z', 'socratic_no_eod_history', 'socratic')`,
+    );
+    for (let i = 1; i <= 6; i++) stmt.run(`EXCL${i}`);
+
+    const kv = new Map([
+      [PRICE_DRAIN_LAST_PROGRESS_KEY, '2026-10-01T00:00:00.000Z'],
+    ]);
+    const now = new Date('2026-10-12T18:00:00.000Z');
+    const result = await sweepPipelineStallAlerts(envWithDb(kv), now);
+    expect(result.evaluated).toContain('st_peer_prices');
+    expect(result.alerted).not.toContain('st_peer_prices');
+    const msg = (captureMessage as ReturnType<typeof vi.fn>).mock.calls.find((c) =>
+      String(c[0]).includes('st_peer_prices'),
+    );
+    expect(msg).toBeUndefined();
+  });
+
+  it('alerts naming only priceable tickers when pending mixes exclusion-list and priceable names', async () => {
+    const { captureMessage } = await import('../../deno/sentry.ts');
+    seedTrade('EXCL1');
+    db.prepare(
+      `INSERT INTO securities_ref (ticker, price_unavailable, price_checked_at, price_unavailable_reason, source)
+       VALUES ('EXCL1', 2, '2026-08-01T00:00:00.000Z', 'socratic_no_eod_history', 'socratic')`,
+    ).run();
+    const stale = '2026-10-01T00:00:00.000Z';
+    const stmt = db.prepare(
+      `INSERT INTO securities_ref (ticker, price_checked_at, source)
+       VALUES (?, ?, 'socratic')`,
+    );
+    for (let i = 1; i <= 5; i++) {
+      seedTrade(`REAL${i}`);
+      stmt.run(`REAL${i}`, stale);
+    }
+
+    const kv = new Map([
+      [PRICE_DRAIN_LAST_PROGRESS_KEY, stale],
+    ]);
+    const now = new Date('2026-10-12T18:00:00.000Z');
+    const result = await sweepPipelineStallAlerts(envWithDb(kv), now);
+    expect(result.alerted).toContain('st_peer_prices');
+    const msg = (captureMessage as ReturnType<typeof vi.fn>).mock.calls.find((c) =>
+      String(c[0]).includes('st_peer_prices'),
+    );
+    expect(msg?.[0]).toContain('REAL1');
+    expect(msg?.[0]).not.toContain('EXCL1');
+    expect(msg?.[0]).toContain('5 priceable ticker(s)');
+    expect(msg?.[0]).toContain('1 exclusion-list ticker(s) omitted');
+  });
+
   it('does not count price_unavailable tickers as pending', async () => {
     seedTrade('GHOST');
     db.prepare(
