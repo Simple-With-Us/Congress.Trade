@@ -122,7 +122,7 @@ struct TickerDetailView: View {
                                     // convention (SignedFlowFormat), not a
                                     // bare unsigned dollar figure.
                                     MetricTile(title: "Politicians", value: CompactFormat.count(summary.memberCount))
-                                    MetricTile(title: "Est. Volume", value: CompactFormat.usd(summary.estimatedVolumeUsd))
+                                    MetricTile(title: "Est. Volume", value: CompactFormat.estUsd(summary.estimatedVolumeUsd))
                                     MetricTile(title: "Net Flow", value: SignedFlowFormat.usd(summary.estimatedNetFlowUsd), tint: SignedFlowFormat.tint(summary.estimatedNetFlowUsd))
                                 }
                                 // "Exchanges" read as NYSE/Nasdaq next to the

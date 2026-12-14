@@ -487,6 +487,17 @@ struct MemberDirectoryEntry: Decodable, Identifiable, Hashable {
 
 struct SubscriptionListResponse: Decodable {
     let subscriptions: [Subscription]
+    /// CT-1535: the account's delivery quota, so Create Delivery can show
+    /// "N of 2 used" before a create attempt hits the server's 409.
+    let quota: SubscriptionQuota?
+}
+
+/// Delivery quota for one account (`GET /api/client/v1/subscriptions`).
+struct SubscriptionQuota: Decodable {
+    let used: Int
+    let activeUsed: Int
+    let limit: Int
+    let activeLimit: Int
 }
 
 struct PreferencesResponse: Decodable {
