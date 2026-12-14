@@ -1126,6 +1126,13 @@ export function buildAnalyticsRouter(): Hono<{ Bindings: Env }> {
         }),
       });
     });
+    // CT-1563: an unknown ticker must not render as a company with zeroed
+    // stats. No securities_ref row and no trades means not found.
+    const ref = (data as { ref?: unknown }).ref;
+    const summary = (data as { summary?: { totalTrades?: number } }).summary;
+    if (ref == null && (summary?.totalTrades ?? 0) === 0) {
+      return c.json({ error: 'ticker not found' }, 404);
+    }
     return c.json(data);
   });
 
@@ -1337,6 +1344,14 @@ export function buildAnalyticsRouter(): Hono<{ Bindings: Env }> {
         }),
       });
     });
+    // CT-1563: an unknown filer id must not dress up as a real politician
+    // with zeroed stats — the client API 404s the same id. No profile row
+    // and no trades means there is nothing to show.
+    const profile = (data as { profile?: unknown }).profile;
+    const stats = (data as { stats?: { totalTrades?: number } }).stats;
+    if (profile == null && (stats?.totalTrades ?? 0) === 0) {
+      return c.json({ error: 'member not found' }, 404);
+    }
     return c.json(data);
   });
 

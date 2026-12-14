@@ -22,6 +22,12 @@ function makeEnv(): Env {
       return this;
     },
     async first<T>() {
+      // CT-1563: /ticker/:ticker 404s when there is no securities_ref row and
+      // no trades. AAPL is this file's known ticker, so the fake seeds its
+      // ref row; every other lookup stays empty.
+      if (/securities_ref/i.test(sql)) {
+        return { company_name: 'Apple Inc.' } as T;
+      }
       return null;
     },
     async all<T>(): Promise<{ results: T[] }> {
