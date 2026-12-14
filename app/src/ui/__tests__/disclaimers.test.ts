@@ -25,7 +25,7 @@ describe('disclaimers (LEGALCOMPLIANCE-04 / CT-1336)', () => {
 
   it('appends the OG suffix once', () => {
     const base = 'Trading trends on Congress.Trade.';
-    expect(withOgShareDisclaimer(base)).toBe(`${base} ${OG_SHARE_DISCLAIMER_LINE}`);
-    expect(withOgShareDisclaimer(withOgShareDisclaimer(base))).toBe(`${base} ${OG_SHARE_DISCLAIMER_LINE}`);
+    expect(withOgShareDisclaimer(base)).toBe(`${base}  ${OG_SHARE_DISCLAIMER_LINE}`);
+    expect(withOgShareDisclaimer(withOgShareDisclaimer(base))).toBe(`${base}  ${OG_SHARE_DISCLAIMER_LINE}`);
   });
 });

@@ -16,7 +16,7 @@ export const SITE_FOOTER_DISCLAIMER =
 export const OG_SHARE_DISCLAIMER_LINE =
   'Not affiliated with the U.S. Congress or any government agency.';
 
-const OG_SUFFIX = ` ${OG_SHARE_DISCLAIMER_LINE}`;
+const OG_SUFFIX = `  ${OG_SHARE_DISCLAIMER_LINE}`;
 
 /** Append the share-card non-affiliation line once (idempotent). */
 export function withOgShareDisclaimer(description: string): string {

@@ -39,7 +39,7 @@ export type OgMeta = {
 
 export const SITE = 'https://congress.trade';
 const DEFAULT_DESC = withOgShareDisclaimer(
-  'We ingest and publish public House, Senate, and Executive Branch STOCK Act disclosures ourselves — a live financial-disclosure feed, not a wrapper around one third-party API.',
+  'We ingest and publish public House, Senate, and Executive Branch STOCK Act disclosures ourselves — a live record of congressional trades with politician and ticker analytics and premium alerts, not a wrapper around one third-party API.',
 );
 
 function imagePath(context: OgContext): string {
