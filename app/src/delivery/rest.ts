@@ -1010,7 +1010,10 @@ export function buildRestRouter(): Hono<{ Bindings: Env }> {
     const rows = await all<
       FeedTransactionRow & { __chamber?: string | null; __member_name?: string | null; __party?: string | null }
     >(c.env.DB, built.sql, built.params);
-    const origin = new URL(c.req.url).origin;
+    // Canonical site origin: behind the Cloudflare/Coolify proxy the request
+    // origin reads http, and the channel link must be the public https apex
+    // (CT-1573). Item links below are congress.trade trade permalinks.
+    const origin = 'https://congress.trade';
     const includeBackfill = c.req.query('includeBackfill') === '1' || c.req.query('includeBackfill') === 'true';
 
     const items = rows.map((row) => {
@@ -1049,10 +1052,12 @@ export function buildRestRouter(): Hono<{ Bindings: Env }> {
     }).filter(Boolean);
 
     const xml = '<?xml version="1.0" encoding="UTF-8"?>\n'
-      + '<rss version="2.0">\n  <channel>\n'
+      + '<rss version="2.0">\n  <channel xmlns:atom="http://www.w3.org/2005/Atom">\n'
       + '    <title>Congress.Trade — Recent Trades</title>\n'
       + `    <link>${xmlEscape(origin)}</link>\n`
       + '    <description>The most recent House, Senate, and Executive Branch stock trades.</description>\n'
+      + `    <atom:link href="${origin}/api/feed.xml" rel="self" type="application/rss+xml" />\n`
+      + `    <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>\n`
       + items.join('\n')
       + '\n  </channel>\n</rss>\n';
     return new Response(xml, {
