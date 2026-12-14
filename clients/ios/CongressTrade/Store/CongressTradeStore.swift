@@ -68,6 +68,7 @@ final class CongressTradeStore: ObservableObject {
     @Published private(set) var isApplyingFilters = false
     @Published private(set) var trendsNotice: String?
     @Published private(set) var subscriptions: [Subscription] = []
+    @Published private(set) var subscriptionQuota: SubscriptionQuota?
     @Published private(set) var commands: [ClientCommand] = []
     @Published private(set) var watchlist: [String] = []
     @Published private(set) var pushSettings: PushSettings = .default
@@ -1314,7 +1315,9 @@ final class CongressTradeStore: ObservableObject {
             async let subscriptionsTask = api.subscriptions()
             async let commandsTask = api.commands(limit: 12)
             async let preferencesTask = api.preferences()
-            subscriptions = try await subscriptionsTask.subscriptions
+            let subscriptionsResponse = try await subscriptionsTask
+            subscriptions = subscriptionsResponse.subscriptions
+            subscriptionQuota = subscriptionsResponse.quota
             commands = try await commandsTask.commands
             let prefs = try await preferencesTask.preferences
             watchlist = prefs.watchlist
