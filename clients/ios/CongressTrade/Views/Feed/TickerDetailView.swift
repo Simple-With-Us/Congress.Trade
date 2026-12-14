@@ -284,7 +284,7 @@ struct TickerDetailView: View {
                                     NavigationLink {
                                         TradeDetailView(trade: trade)
                                     } label: {
-                                        TradeCard(trade: trade)
+                                        TradeCard(trade: trade, inTickerContext: true)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -407,7 +407,12 @@ struct TickerDetailView: View {
             self.asset = response.asset
             self.summary = response.summary
             self.analytics = response.analytics
-            self.trades = response.items
+            // "Recent Trades" must be chronological: the ticker endpoint's
+            // order is not date order, so sort by transaction date desc
+            // here rather than trusting the wire (CT-1545).
+            self.trades = response.items.sorted {
+                ($0.transaction.date ?? "") > ($1.transaction.date ?? "")
+            }
         } catch is CancellationError {
             return
         } catch let error as APIError where error.isCancellation {
