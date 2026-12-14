@@ -272,7 +272,7 @@ private struct PersonRow: View {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(CompactFormat.count(member.txCount))
                     .font(.subheadline.weight(.bold))
-                Text("trades")
+                Text("trades (all time)")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
@@ -285,7 +285,7 @@ private struct PersonRow: View {
                 .stroke(AppTheme.borderColor.opacity(0.55), lineWidth: 1)
         )
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(member.fullName ?? member.filerId), \(metaLine), \(member.txCount ?? 0) trades")
+        .accessibilityLabel("\(member.fullName ?? member.filerId), \(metaLine), \(member.txCount ?? 0) trades (all time)")
     }
 
     private var metaLine: String {
