@@ -132,7 +132,7 @@ const LEGAL_THEME_RUNTIME = /* html */ `<script>
   applyTheme(resolveTheme(readThemePref()));
 </script>`;
 
-function shell(title: string, body: string): string {
+function shell(title: string, path: string, body: string): string {
   return /* html */ `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -142,6 +142,17 @@ function shell(title: string, body: string): string {
 <meta name="theme-color" content="#eff3f8" />
 <meta name="description" content="${title} for Congress.Trade — STOCK Act disclosure tracking for the House, Senate, and Executive Branch." />
 <title>${title} · Congress.Trade</title>
+<link rel="canonical" href="https://congress.trade${path}" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Congress.Trade" />
+<meta property="og:title" content="${title} · Congress.Trade" />
+<meta property="og:description" content="${title} for Congress.Trade — STOCK Act disclosure tracking for the House, Senate, and Executive Branch." />
+<meta property="og:url" content="https://congress.trade${path}" />
+<meta property="og:image" content="https://congress.trade/og-image.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="${title} · Congress.Trade" />
+<meta name="twitter:description" content="${title} for Congress.Trade — STOCK Act disclosure tracking for the House, Senate, and Executive Branch." />
+<meta name="twitter:image" content="https://congress.trade/og-image.png" />
 ${LEGAL_THEME_BOOT}
 <style>
   :root {
@@ -197,6 +208,7 @@ ${LEGAL_THEME_RUNTIME}
 
 export const TOS_HTML = shell(
   'Terms of Service',
+  '/terms-of-service',
   /* html */ `
 <h1>Terms of Service</h1>
 <p class="eff">Effective ${EFFECTIVE_DATE}</p>
@@ -286,6 +298,7 @@ export const TOS_HTML = shell(
 
 export const PRIVACY_HTML = shell(
   'Privacy Policy',
+  '/privacy-policy',
   /* html */ `
 <h1>Privacy Policy</h1>
 <p class="eff">Effective ${EFFECTIVE_DATE}</p>
