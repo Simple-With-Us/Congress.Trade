@@ -509,9 +509,16 @@ function timeText(s) {
 }
 function dateTimeText(s) {
   if (!s) return '—';
-  var base = dateText(s);
   var time = timeText(s);
-  return time ? base + ' · ' + time : base;
+  if (!time) return dateText(s);
+  // CT-1529: the date half must come from the same local-zone Date as the
+  // clock half. dateText() reads the ISO (UTC) date part, which paired a
+  // local time with the wrong day for evening-US timestamps.
+  var dt = new Date(String(s).trim());
+  if (isNaN(dt.getTime())) return dateText(s) + ' · ' + time;
+  var mon = MONTH_ABBR[dt.getMonth()];
+  var base = mon ? mon + ' ' + dt.getDate() + ', ' + dt.getFullYear() : dateText(s);
+  return base + ' · ' + time;
 }
 function dateCellHtml(s, title) {
   if (!s) return '<span class="muted">Unavailable</span>';
@@ -3977,6 +3984,7 @@ function updateDeliveryGate() {
 
 /** In-memory list of the signed-in user's deliveries (for edit form prefill). */
 var USER_SUBS = [];
+var SUBS_QUOTA = null;
 var EDITING_SUB_ID = null;
 
 function loadSubs() {
@@ -3991,6 +3999,7 @@ function loadSubs() {
     })
     .then(function (data) {
       USER_SUBS = data.subscriptions || [];
+      SUBS_QUOTA = data.quota || null;
       renderSubs(USER_SUBS);
     })
     .catch(function (e) {
@@ -4026,6 +4035,16 @@ function memberFilterText(s) {
 function renderSubs(subs) {
   var body = el('subsBody');
   if (!body) return;
+  // CT-1535: show the delivery quota BEFORE the 409, not after it.
+  var quotaEl = el('subsQuota');
+  if (quotaEl) {
+    if (SUBS_QUOTA && typeof SUBS_QUOTA.limit === 'number') {
+      quotaEl.textContent = subs.length + ' of ' + SUBS_QUOTA.limit + ' deliveries used.' +
+        (subs.length >= SUBS_QUOTA.limit ? '  Delivery limit reached — delete a delivery to add another.' : '');
+    } else {
+      quotaEl.textContent = '';
+    }
+  }
   if (subs.length === 0) {
     body.innerHTML = stateRow(6, isPremium()
       ? 'No deliveries yet. Create one below — optional filters (tickers, members, chambers, sides) narrow what you receive.'
@@ -8467,8 +8486,8 @@ function loadTrLag() {
     kbox.innerHTML =
       kpi('Median Lag', (s.medianLagDays == null ? '—' : s.medianLagDays + '<small> days</small>'), 'Middle disclosure lag. ' + lagBasis) +
       kpiRaw(kpiLabel('90<sup>th</sup> Percentile', '90th Pctl', 'P90'), (s.p90LagDays == null ? '—' : s.p90LagDays + '<small> days</small>'), '90% of dated trade rows were filed within this many days. ' + lagBasis) +
-      kpiRaw(kpiLabel('&gt;45 Day Lag', '>45d Lag', '>45d'), (s.overFortyFivePct == null ? '—' : Math.round(s.overFortyFivePct * 100) + '<small>%</small>'), 'Share of dated trade rows filed after the 45-day STOCK Act window. ' + lagBasis) +
-      kpi('Disclosures', s.count || 0, 'Number of trade rows with both transaction and official filing dates.');
+      kpiRaw(kpiLabel('&gt;45 Day Lag', '>45d Lag', '>45d'), (s.overFortyFivePct == null ? '—' : (s.overFortyFivePct * 100 < 10 ? (s.overFortyFivePct * 100).toFixed(1) : Math.round(s.overFortyFivePct * 100)) + '<small>%</small>'), 'Share of dated trade rows filed after the 45-day STOCK Act window. ' + lagBasis) +
+      kpi('Trade Rows', s.count || 0, 'Number of dated trade rows with both transaction and official filing dates. Each real-world trade is counted once, however many sources reported it.');
     var dist = s.distribution || [], max = 1; dist.forEach(function (b) { max = Math.max(max, b.count); });
     if (!dist.length || !s.count) { dbox.innerHTML = '<div class="note">No dated filings.</div>'; }
     else dbox.innerHTML = dist.map(function (b) {
@@ -9744,35 +9763,34 @@ function newBillingRequestId() {
   crypto.getRandomValues(bytes);
   return Array.prototype.map.call(bytes, function (b) { return b.toString(16).padStart(2, '0'); }).join('');
 }
+// CT-1528: ONE Premium definition.  The feature list is identical for every
+// entry point (and matches the static modal markup in dashboardHtml.ts and
+// the iOS PremiumSheet benefits); only the title/sub framing varies by
+// intent.  Do not re-introduce per-intent feature lists.
+var PREMIUM_FEATURES = [
+  'Full-history CSV export with ticker, member, type, chamber, and date filters',
+  'Instant filing alerts — signed webhooks (HMAC-verified) to any URL',
+  'Live SSE stream of every new filing — no polling',
+  'Proprietary enrichment data in every payload',
+  'Mobile push notifications when a new filing lands',
+  'Direct access to source PDF files from Congress',
+  'Up to two delivery methods (webhooks or SSE streams)',
+];
 function pricingCopy(intent) {
   if (intent === 'alerts') return {
     title: 'Get the Filing First',
     sub: 'Free users see filings when they check the site.  Premium pushes them to you the moment our scout ingests — via signed webhooks or a live SSE stream.',
-    features: [
-      'Instant filing alerts — signed webhooks (HMAC-verified) to any URL',
-      'Live SSE stream of every new filing — no polling',
-      'Proprietary enrichment data in every payload',
-    ],
+    features: PREMIUM_FEATURES,
   };
   if (intent === 'export') return {
     title: 'Export Full History',
     sub: 'Premium unlocks full-history CSV downloads of every disclosed trade, plus instant delivery via webhook or SSE.',
-    features: [
-      'Full-history CSV export with ticker, member, type, chamber, and date filters',
-      'Instant filing alerts — signed webhooks (HMAC-verified) to any URL',
-      'Live SSE stream of every new filing — no polling',
-      'Proprietary enrichment data in every payload',
-    ],
+    features: PREMIUM_FEATURES,
   };
   return {
     title: 'Premium',
     sub: 'The public dashboard stays free.  Premium gets full-history CSV export and the filing the moment we see it.',
-    features: [
-      'Full-history CSV export of the filtered trade feed',
-      'Instant filing alerts — signed webhooks (HMAC-verified) to any URL',
-      'Live SSE stream of every new filing — no polling',
-      'Proprietary enrichment data in every payload',
-    ],
+    features: PREMIUM_FEATURES,
   };
 }
 /* Copy for the already-Premium state of the pricing modal.  Sentence gaps are
@@ -10054,6 +10072,29 @@ function copyFromData(btn) {
    ?billing=manage is the iOS fallback for website/Stripe Premium: wait
    for /auth/me, then run manageBilling() (portal or Sign In).  Do not treat
    ?billing=portal (Stripe return URL) as a manage request. */
+// CT-1527: '?checkout=success' alone proves nothing — the Stripe webhook
+// grants the entitlement asynchronously, and the bare URL is spoofable.
+// Poll /auth/me (via loadMe) until the entitlement actually reads premium,
+// showing 'Activating…' meanwhile; only then fire the success toast.  If it
+// never lands, say so instead of celebrating.
+function verifyCheckoutEntitlement(attempt) {
+  attempt = attempt || 0;
+  if (attempt === 0) showToast('Activating your subscription…');
+  loadMe().then(function () {
+    if (ME.entitlement && ME.entitlement.premium) {
+      showToast('🎉 You’re in! Your premium trial is active.');
+      if (typeof updateDeliveryGate === 'function') updateDeliveryGate();
+      return;
+    }
+    if (attempt < 9) {
+      setTimeout(function () { verifyCheckoutEntitlement(attempt + 1); }, 1500);
+    } else {
+      showToast('Payment received — activation is taking longer than usual.  Refresh in a minute; if Premium still has not appeared, contact support.', true);
+    }
+  }).catch(function () {
+    if (attempt < 9) setTimeout(function () { verifyCheckoutEntitlement(attempt + 1); }, 1500);
+  });
+}
 function handleAuthQueryParams() {
   var p = new URLSearchParams(window.location.search);
   var login = p.get('login'), checkout = p.get('checkout');
@@ -10071,7 +10112,7 @@ function handleAuthQueryParams() {
   else if (login === 'error') showToast('Sign-in failed — please try again.', true);
   else if (login === 'expired') showToast('That sign-in session expired.  Try Google or Apple again.', true);
   else if (login === 'unverified') showToast('Sign-in failed.  Verify your email with Google first.', true);
-  if (checkout === 'success') showToast('🎉 You’re in! Your premium trial is active.');
+  if (checkout === 'success') verifyCheckoutEntitlement();
   else if (checkout === 'cancel') showToast('Checkout canceled — no charge was made.');
   if (billing === 'manage') window.__pendingManageBilling = true;
   if (login || checkout || billing) {
