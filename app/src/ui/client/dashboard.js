@@ -8789,7 +8789,7 @@ function tickerResolved(t) {
    tickerResolved() first: for a muni, a private stake, or any other row with no
    symbol there is nothing to price, ever, and promising otherwise is a lie. */
 var PERF_GATE = '<div class="tier-gate-note">📈 Price &amp; performance appear here once market data for this asset is cached.</div>';
-var PROFILE_GATE = '<div class="tier-gate-note">🏢 Company details (sector, market cap, country, exchange) will appear here once a market-data API key is configured.</div>';
+var PROFILE_GATE = '<div class="tier-gate-note">🏢 Company details aren\'t available for this asset yet.</div>';
 var OPTION_PERF_NOTE = '<div class="tier-gate-note">Performance isn\'t shown for options — the return depends on strike, expiry, and exercise, which the filing doesn\'t disclose.</div>';
 /* Render the performance line from /api/analytics/performance. Frames a sale as
    "since sold" (a price observation, not profit/loss). */
