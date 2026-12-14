@@ -388,6 +388,14 @@ export function buildUiRouter(): Hono<{ Bindings: Env }> {
     const html = await renderDashboard(c.env, c.req.url);
     const cache = dashboardCacheControl(c.req.url);
     if (cache) c.header('Cache-Control', cache);
+    // CT-1577: the shared document ships the admin/review panel headings in
+    // the crawlable HTML of /, and /admin serves the same document with a
+    // 200 — keep operator views out of the index.
+    const reqUrl = new URL(c.req.url);
+    const view = reqUrl.searchParams.get('view');
+    if (reqUrl.pathname === '/admin' || view === 'admin' || view === 'review') {
+      c.header('X-Robots-Tag', 'noindex');
+    }
     return c.html(html);
   };
   r.get('/', serveDashboard);
