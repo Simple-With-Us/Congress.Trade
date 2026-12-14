@@ -189,10 +189,18 @@ struct DeliveryView: View {
                     } header: {
                         Text("Create Delivery")
                     } footer: {
-                        if store.signedIn && store.isPremium {
-                            Text("Deliveries connect your server or app to real-time data. Configure push alerts in the \(Image(systemName: "line.3.horizontal")) menu.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            if store.signedIn && store.isPremium {
+                                Text("Deliveries connect your server or app to real-time data. Configure push alerts in the \(Image(systemName: "line.3.horizontal")) menu.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            // CT-1535: the quota, shown before the 409.
+                            if store.signedIn, let quota = store.subscriptionQuota {
+                                Text("\(quota.used) of \(quota.limit) deliveries used.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
 
