@@ -2296,7 +2296,7 @@ struct SubscribeWithAppleProminentButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: "apple.logo")
+                Image(systemName: "sparkles")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
                 Text("Subscribe with Apple")
