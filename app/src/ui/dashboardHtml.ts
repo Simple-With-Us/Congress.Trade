@@ -1081,5 +1081,14 @@ ${speedProofSectionHtml('admin')}
   <input id="qTo" type="date" aria-label="Trade date to" />
   <button class="btn sm" type="button" onclick="exportCsv()">Download CSV</button>
 </dialog>
+<script>
+  // CT-1639: register the minimal service worker (shell + last feed) for
+  // the installable PWA; failures are non-fatal by design.
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    });
+  }
+</script>
 </body>
 </html>`;
