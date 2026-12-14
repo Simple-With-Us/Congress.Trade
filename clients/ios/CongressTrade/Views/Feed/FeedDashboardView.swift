@@ -1131,7 +1131,7 @@ struct PaginationBar: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AppTheme.glyphGrey)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.caption2.weight(.bold))
                             .foregroundStyle(AppTheme.glyphGrey)
                             .opacity(0.5)
                             .padding(.leading, 2)

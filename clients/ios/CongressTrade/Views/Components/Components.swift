@@ -1226,6 +1226,8 @@ struct HamburgerMenuButton: View {
 /// Settings, so the two surfaces drifted. Sign-in is now one component
 /// (`SignInPanel`) used by both, and this sheet has the room to show it.
 struct AccountQuickMenu: View {
+    // CT-1564: the account avatar glyph scales with Dynamic Type.
+    @ScaledMetric(relativeTo: .title) private var avatarGlyphSize: CGFloat = 30
     @EnvironmentObject private var store: CongressTradeStore
     @Environment(\.openURL) private var openURL
     @AppStorage("app_color_scheme") private var appColorScheme = "light"
@@ -1440,7 +1442,7 @@ struct AccountQuickMenu: View {
         if store.signedIn, let user = store.signedInUser {
             HStack(spacing: 10) {
                 Image(systemName: "person.crop.circle.fill")
-                    .font(.system(size: 30))
+                    .font(.system(size: avatarGlyphSize))
                     .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(user.name?.isEmpty == false ? user.name! : user.email)
@@ -1820,6 +1822,10 @@ struct GoogleSignInButton: View {
     var isBusy: Bool = false
     var action: () -> Void
 
+    // CT-1564: keep the system face Google's branding asks for, but scale the
+    // size with Dynamic Type instead of pinning it at 16pt.
+    @ScaledMetric(relativeTo: .body) private var labelSize: CGFloat = 16
+
     @Environment(\.colorScheme) private var colorScheme
 
     private var surface: Color {
@@ -1848,7 +1854,7 @@ struct GoogleSignInButton: View {
                 // System font, not the app's Zilla Slab body font: Google's
                 // brand guidance is a neutral sans for the button label.
                 Text(isBusy ? "Opening Google…" : "Sign in with Google")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: labelSize, weight: .medium))
                     .foregroundStyle(label)
             }
             .frame(maxWidth: .infinity, minHeight: 50)
@@ -2378,7 +2384,7 @@ struct ThemeSegmentControl: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: option.systemImage)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                         Text(option.label)
                             .font(.caption.weight(selection == option.id ? .semibold : .medium))
                             .lineLimit(1)
