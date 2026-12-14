@@ -156,6 +156,12 @@ struct CongressTradeApp: App {
     /// `OTL::Coverage::SearchFmt2Binary`.
     @State private var brandFontReady = false
 
+    /// Branded launch splash (CT-1543): shown once per cold start over the
+    /// tab view, then dismissed by EagleSplashView's own flight sequence
+    /// (it honours Reduce Motion by finishing immediately). Skipped under
+    /// the screenshot harnesses so scripted captures never race it.
+    @State private var showLaunchSplash = !CommandLine.arguments.contains { $0.hasPrefix("-screenshot") }
+
     /// Built once, eagerly, instead of via `.modelContainer(for: ClientTrade.self)`
     /// — that convenience modifier has no error path and no recovery, so a store
     /// the current build cannot read takes the whole app down. See
@@ -173,6 +179,7 @@ struct CongressTradeApp: App {
 
     var body: some Scene {
         WindowGroup {
+            ZStack {
             MainTabView()
                 .environmentObject(store)
                 .environmentObject(pushManager)
@@ -196,6 +203,13 @@ struct CongressTradeApp: App {
                 // out of the first frame; see `ShakeToReportCoordinator`.
                 .modifier(ShakeToReportCoordinator())
                 .appUpdatePrompt()
+
+            if showLaunchSplash {
+                EagleSplashView { showLaunchSplash = false }
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+            }
         }
         .modelContainer(tradeCacheContainer)
     }
