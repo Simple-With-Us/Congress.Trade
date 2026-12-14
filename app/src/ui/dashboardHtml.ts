@@ -126,6 +126,7 @@ export const DASHBOARD_HTML = /* html */ `<!DOCTYPE html>
 <meta name="twitter:title" content="%TWITTER_TITLE%" />
 <meta name="twitter:description" content="%TWITTER_DESCRIPTION%" />
 <meta name="twitter:image" content="%TWITTER_IMAGE%" />
+<meta name="twitter:image:alt" content="%OG_IMAGE_ALT%" />
 <!-- Icons / PWA -->
 <link rel="icon" href="/favicon.ico?v=10" sizes="32x32" />
 <link rel="icon" type="image/png" href="/icon-192.png?v=10" sizes="192x192" /><!-- 512 stays manifest-only (CT-2459): a document icon link downloads 140 KB nobody renders at that size. -->
