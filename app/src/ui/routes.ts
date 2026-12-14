@@ -45,6 +45,7 @@ import {
   ZILLA_SLAB_WOFF2,
   type StaticAsset,
 } from './assets.ts';
+import { SERVICE_WORKER_JS } from './serviceWorker.ts';
 import { applyOgMeta, resolveOgMeta, SITE } from './ogMeta.ts';
 import { mountAppLinks, testFlightUrl } from './appLinks.ts';
 import { DEFAULT_EXECUTIVE_TITLE, executiveTitleFor } from '../shared/executiveTitles.ts';
