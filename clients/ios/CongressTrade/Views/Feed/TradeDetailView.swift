@@ -453,7 +453,9 @@ struct TradeDetailView: View {
                 Text(
                     performanceFailed
                         ? "Couldn’t load performance for this trade (timed out or market data unavailable)."
-                        : "Price & performance vs the S&P 500 will appear when market data is available for this ticker."
+                        : (performance?.currentPrice != nil || performance?.priceAtTrade != nil)
+                            ? "Performance is measured from the filing date; check back after a few trading days."
+                            : "Price & performance vs the S&P 500 will appear when market data is available for this ticker."
                 )
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
