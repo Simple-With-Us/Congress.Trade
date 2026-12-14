@@ -1,4 +1,6 @@
 import Foundation
+import StoreKit
+import UIKit
 
 /// Routes "Manage Subscription" to the correct surface for the signed-in
 /// user's entitlement source, shared by every manage-subscription entry
@@ -16,6 +18,10 @@ import Foundation
 extension CongressTradeStore {
     enum ManageSubscriptionOutcome: Equatable {
         case url(URL)
+        /// Apple-sourced Premium: present the in-app StoreKit
+        /// manage-subscriptions sheet (CT-1525) instead of bouncing the user
+        /// out to the App Store subscriptions page in Safari.
+        case appStoreSheet
         case failed(message: String)
     }
 
@@ -62,7 +68,7 @@ extension CongressTradeStore {
         portalResult: Result<URL, Error>?
     ) -> ManageSubscriptionOutcome {
         if entitlementSource == "apple" {
-            return .url(appleManageURL)
+            return .appStoreSheet
         }
         switch portalResult {
         case .success(let url):
@@ -113,6 +119,24 @@ extension CongressTradeStore {
             }
         case .invalidResponse:
             return "Couldn't open your billing portal right now.  Please try again, or manage it on Congress.Trade."
+        }
+    }
+
+    /// Presents the native StoreKit manage-subscriptions sheet without
+    /// leaving the app (CT-1525).  Returns false when no window scene is
+    /// available or StoreKit throws, so callers fall back to the App Store
+    /// subscriptions URL.
+    @MainActor
+    static func presentAppStoreManageSubscriptions() async -> Bool {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else {
+            return false
+        }
+        do {
+            try await AppStore.showManageSubscriptions(in: scene)
+            return true
+        } catch {
+            return false
         }
     }
 }
