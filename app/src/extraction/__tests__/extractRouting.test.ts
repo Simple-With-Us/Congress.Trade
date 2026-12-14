@@ -611,3 +611,17 @@ describe('typed PTR cost envelope', () => {
     expect(TYPED_PTR_CHEAP_PATH_USD_CEILING / OPENROUTER_FILES_HOLD_USD).toBeLessThan(0.05);
   });
 });
+
+describe('paper-scan DocIDs mislabeled text_pdf (H-2026-9116437)', () => {
+  it('routes a 911xxxx DocID stored as text_pdf to the scan path', () => {
+    const khanna = filing({ docId: 'H-2026-9116437', docKind: 'text_pdf' });
+    expect(classifyHouseExtractRoute(khanna)).toEqual({ kind: 'scanned', allowFiles: true });
+  });
+  it('keeps a typed doc_class from a text-layer probe on the electronic path', () => {
+    const typed = filing({ docId: 'H-2026-9116437', docKind: 'text_pdf', ...{ docClass: 'typed' } } as Filing);
+    expect(classifyHouseExtractRoute(typed)).toEqual({ kind: 'electronic', allowFiles: false });
+  });
+  it('leaves 8-digit electronic DocIDs electronic', () => {
+    expect(classifyHouseExtractRoute(filing({ docId: 'H-2026-20034736', docKind: 'text_pdf' })).kind).toBe('electronic');
+  });
+});

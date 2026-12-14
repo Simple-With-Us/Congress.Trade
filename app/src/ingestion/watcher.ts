@@ -146,6 +146,11 @@ export function preclassifyDocKind(
   if (url.includes('scanned') || url.includes('paper') || cType.includes('scanned')) {
     return 'scanned_pdf';
   }
+  // House paper-filed PTRs keep the electronic URL shape but a 7-digit
+  // 822xxxx / 911xxxx DocID; they are always scans.
+  if (chamber === 'house' && /\/ptr-pdfs\/\d{4}\/(?:822|911)\d{4}\.pdf(?:$|[?#])/.test(url)) {
+    return 'scanned_pdf';
+  }
   if (
     url.endsWith('.pdf') ||
     url.includes('/ptr-pdfs/') ||

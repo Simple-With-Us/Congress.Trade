@@ -7509,7 +7509,16 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
         `SELECT f.doc_id, f.chamber, f.filing_type, f.filed_date, f.source_url, f.raw_object_key,
                 f.ingest_status, f.doc_kind, f.local_wait_expires_at, f.first_seen_at
            FROM filings f
-          WHERE f.doc_kind = 'scanned_pdf'
+          WHERE (
+                  f.doc_kind = 'scanned_pdf'
+                  -- House paper-scan DocIDs stored as text_pdf before the
+                  -- classifier knew the series (H-2026-9116437).
+                  OR (
+                    f.chamber = 'house'
+                    AND LENGTH(f.doc_id) = 14
+                    AND (f.doc_id LIKE 'H-____-911%' OR f.doc_id LIKE 'H-____-822%')
+                  )
+                )
             AND f.raw_object_key IS NOT NULL
             AND TRIM(f.raw_object_key) != ''
             AND (

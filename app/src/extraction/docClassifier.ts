@@ -34,7 +34,7 @@ import { get, run } from '../shared/db.ts';
 import { resolveSecrets } from '../secrets/infisical.ts';
 import { keyFor } from './bakeoff.ts';
 import { looksLikePdf } from '../ingestion/classifier.ts';
-import { isHouseElectronicDocId } from './extractRouting.ts';
+import { isHouseElectronicDocId, isHousePaperScanDocId } from './extractRouting.ts';
 import { trackedFetch } from '../shared/thirdPartyTelemetry.ts';
 import {
   OPENROUTER_PURPOSE,
@@ -129,7 +129,11 @@ export function decideDocClass(signals: DocClassSignals): DocClass | null {
   if (signals.claimsPdf && !signals.pdfLoadable) return 'corrupt';
   if (signals.docKind === 'senate_html') return 'typed';
   if (signals.docId && isHouseElectronicDocId(signals.docId)) return 'typed';
-  if (signals.docKind === 'text_pdf' || signals.hasTextLayer) return 'typed';
+  // A House paper-scan DocID with page images is a scan even when the cheap
+  // docKind guess said text_pdf or an OCR package left a /Font resource
+  // behind (H-2026-9116437: OmniPage, 28 image pages, no text).
+  const paperScan = !!signals.docId && isHousePaperScanDocId(signals.docId) && signals.hasImages;
+  if (!paperScan && (signals.docKind === 'text_pdf' || signals.hasTextLayer)) return 'typed';
   if (!signals.claimsPdf) {
     // Not a PDF, not eFD HTML: the pipeline calls this docKind 'unknown';
     // there is nothing our extractors can read.
