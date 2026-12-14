@@ -2835,7 +2835,7 @@ final class CongressTradeTests: XCTestCase {
                 APIError.server(status: 401, message: "sign in first", retryAfterSeconds: nil)
             )
         )
-        XCTAssertEqual(outcome, .url(CongressTradeAPIClient.appStoreManageSubscriptionsURL))
+        XCTAssertEqual(outcome, .appStoreSheet)
     }
 
     @MainActor
