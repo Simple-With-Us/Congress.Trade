@@ -7,6 +7,7 @@ import {
   escapeLikePattern,
   mapSubscription,
   readCursorHighWater,
+  resolveMemberFilerId,
 } from '../delivery/rows.ts';
 import type { SubscriptionRow, TxQueryParams } from '../delivery/rows.ts';
 import type {
@@ -92,6 +93,17 @@ export function memberSummarySql(
 }
 
 export async function readClientTradeList(env: Env, params: TxQueryParams): Promise<ClientTradeListEnvelope> {
+  // CT-1693: a free-text memberName would force the un-indexed LIKE path
+  // (buildTransactionsQuery's keyset bails on it).  Resolve the name to a
+  // filer_id first — the same fast path /api/transactions takes — so the
+  // client feed uses the indexed keyset path; an unresolved name keeps the
+  // legacy LIKE fallback.
+  if (params.memberName && !params.member) {
+    const resolvedFilerId = await resolveMemberFilerId(env, params.memberName);
+    if (resolvedFilerId) {
+      params = { ...params, member: resolvedFilerId, memberName: undefined };
+    }
+  }
   const built = buildTransactionsQuery(params);
   const rows = await all<ClientTradeRow>(env.DB, built.sql, built.params);
   const items = rows.map(clientTradeFromRow);
@@ -106,7 +118,7 @@ export async function readClientTradeList(env: Env, params: TxQueryParams): Prom
   // `total` is omitted here (not falsely reported as 0) so a future consumer
   // that reads it on every poll can tell "not computed this round" apart from
   // "actually zero".
-  if (params.since !== undefined && items.length === 0) {
+  if (params.since !== undefined && params.since > 0 && items.length === 0) {
     const hwm = await readCursorHighWater(env);
     const effectiveCursor =
       maxCursor > 1_000_000_000_000 || (hwm > 0 && maxCursor > hwm)
