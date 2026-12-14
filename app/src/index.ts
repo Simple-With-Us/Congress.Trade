@@ -73,6 +73,19 @@ app.use('*', datadogRequestMiddleware());
 // Loopback and docker-network health probes stay open.
 app.use('*', originLockMiddleware);
 
+// CT-1575: www.congress.trade served the full site with a 200, splitting
+// link equity and cookie scope across two hosts. Redirect www to the apex
+// with a 301, preserving path and query.
+app.use('*', async (c, next) => {
+  const url = new URL(c.req.url);
+  if (url.hostname === 'www.congress.trade') {
+    url.hostname = 'congress.trade';
+    url.protocol = 'https:';
+    return c.redirect(url.toString(), 301);
+  }
+  await next();
+});
+
 // Anti-scraping guard for the public data API (user-agent blocklist + per-IP
 // request budget + X-Robots-Tag). Runs before the feature routers; token-gated
 // surfaces (/api/admin, /api/ingest, /api/export) are exempt inside the guard.
