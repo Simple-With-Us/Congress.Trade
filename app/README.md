@@ -245,8 +245,7 @@ Litestream wrapper.
 npm install
 npm run typecheck   # deno check src/deno/main.ts
 npm run test        # vitest run
-npm run migrate     # local-only leftover Wrangler D1 helper; not production
-npm run dev         # local Deno server
+npm start           # local Deno server (src/deno/main.ts)
 npm run deploy      # prints that Coolify owns production; does not wrangler-deploy
 ```
 
