@@ -137,11 +137,13 @@ struct PeopleDirectoryView: View {
                             // a contradiction.)
                             if pages > 1 {
                                 Text("Showing \(page * pageSize + 1)–\(min((page + 1) * pageSize, members.count)) of \(CompactFormat.count(members.count))")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
                             } else {
                                 Text("\(CompactFormat.count(members.count)) matching")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
                             }
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
                             Spacer(minLength: 0)
                         }
 
