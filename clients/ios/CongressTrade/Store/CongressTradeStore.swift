@@ -212,6 +212,13 @@ final class CongressTradeStore: ObservableObject {
     /// (`ClientFeedResponse`). Cancelled while the app is backgrounded.
     private var autoRefreshTask: Task<Void, Never>?
     private var autoRefreshPaused = false
+    /// True once the admin-access probe has run for this signed-in session.
+    /// The probe answer cannot change without a sign-in change, so refresh
+    /// paths must not re-probe every cycle (CT-1540).
+    private var adminProbedThisSession = false
+    /// Set by `refresh()`; the coalesced runner upgrades its next pass to a
+    /// full refresh when this is set. Timer polls never set it (CT-1540).
+    private var fullRefreshRequested = true
     /// Server-side search term applied on submit (`ticker=` when it looks like
     /// a symbol, otherwise `member=`). Local debounced filtering of the loaded
     /// cache is unchanged and happens in the view layer.
@@ -677,7 +684,19 @@ final class CongressTradeStore: ObservableObject {
             trendsRecoveryTask?.cancel()
             trendsRecoveryTask = nil
         } else {
-            scheduleAutoRefresh()
+            // CT-1541: returning to the foreground with a stale (or never
+            // loaded) feed refreshes NOW. Arming the timer alone would leave
+            // hours-old trades on screen for a full poll interval; the
+            // refresh re-arms the timer itself when it lands.
+            let interval = feed?.nextPollAfterSec ?? 60
+            let isStale = lastSuccessfulRefresh.map {
+                Date().timeIntervalSince($0) >= Double(interval)
+            } ?? true
+            if isStale {
+                Task { [weak self] in await self?.refresh() }
+            } else {
+                scheduleAutoRefresh()
+            }
         }
     }
 
@@ -685,12 +704,20 @@ final class CongressTradeStore: ObservableObject {
         autoRefreshTask?.cancel()
         autoRefreshTask = nil
         guard !autoRefreshPaused, let delay = feed?.nextPollAfterSec else { return }
+        // Sleep only the time REMAINING in this poll interval: when the
+        // timer is re-armed on foreground resume shortly after a refresh,
+        // a full fresh interval would overshoot the cadence (CT-1541).
+        var seconds = delay
+        if let last = lastSuccessfulRefresh {
+            seconds = delay - Int(Date().timeIntervalSince(last))
+        }
         // Clamp so a bad server value can neither spin nor stall the loop.
-        let seconds = min(max(delay, 15), 300)
+        seconds = min(max(seconds, 15), 300)
         autoRefreshTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
             guard !Task.isCancelled, let self else { return }
-            await self.refresh()
+            // Timer polls fetch the feed page only (CT-1540).
+            await self.pollRefresh()
         }
     }
 
@@ -721,6 +748,20 @@ final class CongressTradeStore: ObservableObject {
     /// `refreshRunner = nil` there is no suspension point, so no caller can
     /// observe a live-but-finished runner and have its request dropped.
     func refresh() async {
+        fullRefreshRequested = true
+        await requestRefresh()
+    }
+
+    /// Timer-driven poll (CT-1540): refreshes ONLY the feed page.
+    /// Bootstrap, subscriptions/commands/preferences, push-token sync, and
+    /// the admin probe cannot change without a user action on this device,
+    /// so they run on full refreshes — foreground resume, sign-in, filter
+    /// change, pull-to-refresh, after a command — not every poll cycle.
+    func pollRefresh() async {
+        await requestRefresh()
+    }
+
+    private func requestRefresh() async {
         refreshRequested = true
         // Held across the whole coalesced sequence rather than per pass, so an
         // indicator bound to it cannot blink off between two passes of what the
@@ -734,7 +775,9 @@ final class CongressTradeStore: ObservableObject {
             guard let self else { return }
             while self.refreshRequested {
                 self.refreshRequested = false
-                await self.performRefresh()
+                let full = self.fullRefreshRequested
+                self.fullRefreshRequested = false
+                await self.performRefresh(full: full)
             }
             self.refreshRunner = nil
             self.isRefreshing = false
@@ -743,23 +786,30 @@ final class CongressTradeStore: ObservableObject {
         await runner.value
     }
 
-    private func performRefresh() async {
+    /// The unified search term as a ticker filter (only when it looks like
+    /// a symbol). Shared by the feed query and CSV export so the two always
+    /// agree on what "the filtered list" means (CT-1542).
+    private var feedSearchTicker: String? {
+        searchTerm.flatMap { Self.looksLikeTicker($0) ? $0.uppercased() : nil }
+    }
+
+    /// The unified search term as a member-name filter (when it does not
+    /// look like a symbol). See `feedSearchTicker` (CT-1542).
+    private var feedSearchMemberName: String? {
+        searchTerm.flatMap { Self.looksLikeTicker($0) ? nil : $0 }
+    }
+
+    private func performRefresh(full: Bool) async {
         feedNotice = nil
         let chambers = selectedChambers
         let chamberParam = Self.chamberQueryValue(for: chambers)
         let from = selectedTimeRange.fromDateISO
         let to = selectedTimeRange.toDateISO
-        let search = searchTerm
         let typeParam = Self.tradeTypeQueryValue(for: selectedTradeTypes)
-        // Dedicated fields win; legacy combined search still fills the other slot.
-        let tickerParam: String? = {
-            if !assetFilter.isEmpty { return assetFilter }
-            return search.flatMap { Self.looksLikeTicker($0) ? $0.uppercased() : nil }
-        }()
-        let memberNameParam: String? = {
-            if !politicianFilter.isEmpty { return politicianFilter }
-            return search.flatMap { Self.looksLikeTicker($0) ? nil : $0 }
-        }()
+        // Dedicated fields win; legacy combined search still fills the other
+        // slot. The derivation is shared with CSV export (CT-1542).
+        let tickerParam: String? = assetFilter.isEmpty ? feedSearchTicker : assetFilter
+        let memberNameParam: String? = politicianFilter.isEmpty ? feedSearchMemberName : politicianFilter
         // Date is a real backend sort key (`sort=tx_date`); its direction
         // drives `order=`. Amount has no backend sort key, so the fetched
         // page always stays in the stable newest-first server order and the
@@ -768,7 +818,12 @@ final class CongressTradeStore: ObservableObject {
         let page = currentPage
         let offsetParam = page > 0 ? page * pageLimit : nil
         do {
-            async let bootstrapTask = api.bootstrap()
+            // Bootstrap is account/session state: full refreshes only
+            // (CT-1540). A Task stands in for the old `async let` so the
+            // fetch still runs concurrently with the feed page when armed.
+            let bootstrapTask: Task<BootstrapResponse, Error>? = full
+                ? Task { try await api.bootstrap() }
+                : nil
             // One page of the current window/sort — not a multi-page
             // historical crawl. Users change the window/page-size/page
             // controls if they want a different slice; the list they see is
@@ -802,7 +857,9 @@ final class CongressTradeStore: ObservableObject {
             // the plain `if let` rather than a reset to 0, which would blank a
             // valid count if the server ever started omitting it.
             if let total = response.total { tradeTotal = total }
-            bootstrap = try await bootstrapTask
+            if let bootstrapTask {
+                bootstrap = try await bootstrapTask.value
+            }
             lastSuccessfulRefresh = Date()
             isOffline = false
             // Forward watermark only (for optional background catch-up of brand-new rows).
@@ -813,15 +870,24 @@ final class CongressTradeStore: ObservableObject {
             )
             if let cursor = response.cursor { cursorStore.setCursor(cursor, for: filterKey) }
             if signedIn {
-                await refreshSignedInState()
-                await PushNotificationManager.shared.syncTokenWithBackend(api: api)
-                await probeAdminAccess()
+                // Account state changes only through user action on this
+                // device, so timer polls skip it entirely (CT-1540); the
+                // admin probe is additionally cached per session.
+                if full {
+                    await refreshSignedInState()
+                    await PushNotificationManager.shared.syncTokenWithBackend(api: api)
+                    if !adminProbedThisSession {
+                        await probeAdminAccess()
+                        adminProbedThisSession = true
+                    }
+                }
             } else {
                 subscriptions = []
                 commands = []
                 watchlist = []
                 pushSettings = .default
                 adminAccessGranted = false
+                adminProbedThisSession = false
             }
         } catch {
             if Task.isCancelled { /* superseding refresh / view teardown */ }
@@ -1507,11 +1573,14 @@ final class CongressTradeStore: ObservableObject {
             throw APIError.server(status: 402, message: "CSV export requires Premium", retryAfterSeconds: nil)
         }
         let chamberParam = Self.chamberQueryValue(for: selectedChambers)
+        // CT-1542: the export must match the on-screen filtered feed, so the
+        // unified search term feeds the same ticker/memberName derivation
+        // `performRefresh` uses; dedicated fields still win.
         return try await api.exportTransactionsCSV(
             from: from,
             to: to,
-            ticker: assetFilter.isEmpty ? nil : assetFilter,
-            memberName: politicianFilter.isEmpty ? nil : politicianFilter,
+            ticker: assetFilter.isEmpty ? feedSearchTicker : assetFilter,
+            memberName: politicianFilter.isEmpty ? feedSearchMemberName : politicianFilter,
             chamber: chamberParam,
             type: Self.tradeTypeQueryValue(for: selectedTradeTypes),
             party: Self.partyQueryValue(for: selectedParties),
@@ -1755,6 +1824,7 @@ final class CongressTradeStore: ObservableObject {
             commands = []
             watchlist = []
             pushSettings = .default
+            adminProbedThisSession = false
             watchlistNotice = "Signed out."
             await refresh()
         } catch {
