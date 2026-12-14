@@ -171,7 +171,7 @@ struct PoliticianDetailView: View {
                                     NavigationLink {
                                         TradeDetailView(trade: trade)
                                     } label: {
-                                        TradeCard(trade: trade)
+                                        TradeCard(trade: trade, showsPoliticianLine: false)
                                     }
                                     .buttonStyle(.plain)
                                 }
