@@ -76,7 +76,7 @@ claim and the closeout on the Linear issue instead.
 
 - The runnable app is in `app/`, not the repository root.
 - The backend app runs on **Coolify (Docker container with Deno runtime)** on the **production
-  fleet box** (`ssh coolify`, see private `jaywedgeworth22/fleet-ops:ATTACK-MAP.md`; dashboard
+  fleet box** (`ssh coolify`, see private `Simple-With-Us/Fleet-OPS:ATTACK-MAP.md`; dashboard
   at `https://host.jays.services`), reading/writing a **local SQLite file** at
   `/data/congress-trade/db.sqlite` on the host disk (migrated off Turso 2026-07-30;
   `TURSO_DATABASE_URL=file:/data/congress-trade/db.sqlite` is set as a Coolify env override;
@@ -271,7 +271,7 @@ and `docs/rollouts/2026-09-09-retire-mac-scout-folder.md`):
 
 The private attack map (credential inventory, Infisical project ids, Coolify
 UUIDs, which token maps to which zone) lives in the **private** repo
-`jaywedgeworth22/fleet-ops` → `ATTACK-MAP.md`.  Do not copy secret values or the
+`Simple-With-Us/Fleet-OPS` → `ATTACK-MAP.md`.  Do not copy secret values or the
 full map into public files.  Naming a documented fleet tool or project, such as
 `fleet-secrets` or the Infisical project name Fleet-OPS, is fine;  project IDs,
 host IPs, and server UUIDs are not.
