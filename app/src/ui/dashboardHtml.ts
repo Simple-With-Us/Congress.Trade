@@ -176,6 +176,15 @@ export const DASHBOARD_HTML = /* html */ `<!DOCTYPE html>
       }
     } catch (e) {}
   })();
+  // CT-1639: register the minimal service worker (shell + last feed)
+  // for the installable PWA; failures are non-fatal by design.  The
+  // registration lives in this boot script because the template
+  // allows exactly one inline script block (dashboardHtml.test.ts).
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    });
+  }
 </script>
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/inter-400.woff2">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/inter-600.woff2">
