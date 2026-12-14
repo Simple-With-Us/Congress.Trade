@@ -30,6 +30,41 @@ struct Entitlement: Decodable {
     /// `premium`, and use this only to choose which "Manage subscription"
     /// surface (App Store vs. Stripe billing portal) to show.
     let source: String?
+    /// CT-1524: the billing dates the API has always returned on the
+    /// entitlement (billing/entitlement.ts) but this model dropped, so no
+    /// surface could tell the user when a trial converts, when Premium
+    /// renews, or that a cancellation is scheduled.  Optional so older
+    /// server responses still decode.
+    let trialing: Bool?
+    let trialEnd: String?
+    let currentPeriodEnd: String?
+    let cancelAtPeriodEnd: Bool?
+
+    /// The one-line billing state for the account / Manage Subscription
+    /// surfaces, e.g. "Trial ends Aug 31", "Renews Sep 14", or
+    /// "Premium until Sep 14 (cancelled)".  Nil when there is nothing
+    /// date-bearing to say.
+    var billingSummary: String? {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        func shortDate(_ iso: String?) -> String? {
+            guard let iso else { return nil }
+            let parser = ISO8601DateFormatter()
+            guard let date = parser.date(from: iso) else { return nil }
+            return formatter.string(from: date)
+        }
+        if trialing == true, let end = shortDate(trialEnd) {
+            return "Trial ends \(end)"
+        }
+        if cancelAtPeriodEnd == true, let end = shortDate(currentPeriodEnd) {
+            return "Premium until \(end) (cancelled)"
+        }
+        if premium, let end = shortDate(currentPeriodEnd) {
+            return "Renews \(end)"
+        }
+        return nil
+    }
 }
 
 struct ClientFeedResponse: Decodable {
