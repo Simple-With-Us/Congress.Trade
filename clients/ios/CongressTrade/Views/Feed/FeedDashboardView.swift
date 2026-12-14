@@ -1574,12 +1574,17 @@ struct TradeCard: View {
     var onRowTap: (() -> Void)? = nil
     var onPoliticianTap: (() -> Void)? = nil
     var onTickerTap: (() -> Void)? = nil
+    /// True when the card renders inside that ticker's own sheet (CT-1545):
+    /// the ticker + logo are the sheet's subject, so repeating them on every
+    /// row wastes the leading column — the member who traded leads instead.
+    var inTickerContext: Bool = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             // Only reserve logo column when a ticker exists; AssetMark is EmptyView
             // until a real logo loads (no blue monogram tiles that steal width).
-            if trade.asset.ticker != nil {
+            // In a ticker's own sheet the logo is the sheet subject — skip it.
+            if trade.asset.ticker != nil && !inTickerContext {
                 if let onTickerTap {
                     Button(action: onTickerTap) {
                         AssetMark(symbol: assetTitle, isTicker: true, size: 40)
@@ -1594,7 +1599,11 @@ struct TradeCard: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    if let onRowTap {
+                    if inTickerContext {
+                        // The member is the primary fact per row here; the
+                        // ticker is already the sheet's title (CT-1545).
+                        politicianTitleText
+                    } else if let onRowTap {
                         Button(action: onRowTap) { assetTitleText }
                             .buttonStyle(.plain)
                             .accessibilityHint("Opens trade details")
@@ -1608,9 +1617,14 @@ struct TradeCard: View {
                     )
                 }
 
+                if inTickerContext {
+                    Text(assetTitle)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 // A plain Text when there is no member to open, so a dead
                 // Button never sits between the finger and the row.
-                if showsPoliticianLine {
+                } else if showsPoliticianLine {
                     if let onPoliticianTap {
                         Button(action: onPoliticianTap) { politicianText }
                             .buttonStyle(.plain)
@@ -1670,6 +1684,15 @@ struct TradeCard: View {
 
     private var assetTitleText: some View {
         Text(assetTitle)
+            .font(.subheadline.weight(.bold))
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+    }
+
+    /// Bold member line used as the card's title in ticker context
+    /// (CT-1545) — same words as `politicianText`, title emphasis.
+    private var politicianTitleText: some View {
+        Text(politicianLine)
             .font(.subheadline.weight(.bold))
             .lineLimit(2)
             .multilineTextAlignment(.leading)
