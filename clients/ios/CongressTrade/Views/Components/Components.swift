@@ -2299,7 +2299,7 @@ struct SubscribeWithAppleProminentButton: View {
                 Image(systemName: "sparkles")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
-                Text("Subscribe with Apple")
+                Text("Go Premium")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
             }
