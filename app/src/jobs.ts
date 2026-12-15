@@ -51,7 +51,7 @@ import {
   peerPriceDrainMadeProgress,
   recordPeerPriceDrainProgress,
 } from './prices/peerPriceDrainProgress.ts';
-import { runHouseReconciler } from './ingestion/houseReconciler.ts';
+import { runHouseReconciler, houseReconcilerScope } from './ingestion/houseReconciler.ts';
 
 /**
  * Per-lane KV date stamps. Two flavors:
@@ -999,9 +999,20 @@ export async function maybeRunDailySnapshotJob(env: Env, now = new Date()): Prom
 
 /** Stage receipts inside the filer lane (CT-1562): stamp-on-success markers,
  *  same semantics as the lane stamps, recording that the stages block /
- *  the house reconciler have completed for the day. A retry tick consults
- *  them and runs only the work still missing, so a failed-then-recovered
- *  reconciler never re-runs completed stages. */
+ *  the house reconciler have completed. A retry tick consults them and
+ *  runs only the work still missing, so a failed-then-recovered reconciler
+ *  never re-runs completed stages.
+ *
+ *  The two receipts are NOT keyed alike. The stages receipt takes the
+ *  UTC day, like the lane stamp — the enrichment stages are a UTC-day
+ *  cadence. The reconciler receipt takes the reconciler's EASTERN scope
+ *  key (houseReconcilerScope: ET date + the index years in scope), because
+ *  the comparison's scope is Eastern: ET midnight falls inside the UTC
+ *  day, so the scope can widen after the UTC day was already stamped —
+ *  at the New Year rollover the 00:37 UTC tick reconciles [2026] and the
+ *  scope becomes [2027, 2026] at 05:37 UTC the same UTC day. A UTC-day
+ *  reconciler receipt read that widened scope as already done and parked
+ *  the wider comparison until the next UTC day. */
 const FILER_STAGES_KEY = LANE_KEY_PREFIX + 'filer-stages';
 const FILER_RECONCILER_KEY = LANE_KEY_PREFIX + 'filer-house-reconciler';
 
@@ -1024,13 +1035,25 @@ const FILER_RECONCILER_KEY = LANE_KEY_PREFIX + 'filer-house-reconciler';
 export async function maybeRunDailyFilerJobs(env: Env, now = new Date()): Promise<DailyLaneStatus> {
   const day = now.toISOString().slice(0, 10);
   const laneKey = LANE_KEY_PREFIX + 'filer';
-  if (await laneHasSucceeded(env, laneKey, day)) return 'stamped';
+  // The lane's early return requires BOTH receipts: the UTC-day lane
+  // stamp AND the reconciler's Eastern-scope receipt for the CURRENT
+  // scope. The lane stamp alone used to decide — so a tick whose Eastern
+  // scope had widened since the stamp (the New Year rollover's 05:37 UTC
+  // tick) returned 'stamped' and the wider comparison waited a full day
+  // (CT-1562). When only the scope receipt is outstanding, the stages
+  // block below is skipped on its own receipt and just the reconciler
+  // runs: a scope catch-up re-runs no enrichment stage and processes no
+  // duplicate ticker page.
+  const scope = await houseReconcilerScope(env, now);
+  const laneDone = await laneHasSucceeded(env, laneKey, day);
+  const reconcilerDone = await laneHasSucceeded(env, FILER_RECONCILER_KEY, scope.key);
+  if (laneDone && reconcilerDone) return 'stamped';
 
   // Stages 1–4. Skipped wholesale when their stage receipt is already
   // stamped for today — that is what makes a reconciler-only retry cheap:
   // before the receipt existed, the retry re-ran identity/photos/committees
   // and the ticker backfill consumed a second 5,000-row page (CT-1562).
-  if (!(await laneHasSucceeded(env, FILER_STAGES_KEY, day))) {
+  if (!laneDone && !(await laneHasSucceeded(env, FILER_STAGES_KEY, day))) {
     if (await dailyBudgetExceeded(env, 'identity sync')) return 'budget';
 
     try {
@@ -1086,21 +1109,22 @@ export async function maybeRunDailyFilerJobs(env: Env, now = new Date()): Promis
     await markLaneOk(env, FILER_STAGES_KEY, day);
   }
 
-  if (await dailyBudgetExceeded(env, 'house reconciler')) return 'budget';
-
   // Step 5, with its own receipt: a failure leaves BOTH the reconciler
   // receipt and the lane stamp unset, so the next tick retries only this
   // step (stages above stay complete) until reconciliation completes.
+  // The receipt is stamped with the EASTERN SCOPE KEY, not the UTC day —
+  // see the FILER_RECONCILER_KEY note above.
   let reconcilerFailed = false;
-  if (!(await laneHasSucceeded(env, FILER_RECONCILER_KEY, day))) {
+  if (!reconcilerDone) {
+    if (await dailyBudgetExceeded(env, 'house reconciler')) return 'budget';
     try {
       // CT-1562: the House reconciler was written but never scheduled, so
       // missed House filings were only caught by manual recovery endpoints.
       // It diffs the DB against the official bulk XML index and re-enqueues
       // missed docs itself (insertFilingIfNew inside runHouseReconciler).
       await runHouseReconciler(env, now);
-      console.log('house reconciler: ran');
-      await markLaneOk(env, FILER_RECONCILER_KEY, day);
+      console.log('house reconciler: ran', scope.key);
+      await markLaneOk(env, FILER_RECONCILER_KEY, scope.key);
     } catch (err) {
       reconcilerFailed = true;
       console.warn('house reconciler failed:', (err as Error).message);
@@ -1113,9 +1137,11 @@ export async function maybeRunDailyFilerJobs(env: Env, now = new Date()): Promis
   // failure must NOT stamp: the catch above used to fall through and mark
   // the lane OK for the day even when reconciliation never completed
   // (CT-1562). Mirror the market-data lane's CT-2409 rule — leave the
-  // stamp unset so the next hourly tick retries the lane.
+  // stamp unset so the next hourly tick retries the lane. (On a scope
+  // catch-up the lane stamp is already set from the day's first pass;
+  // only the scope receipt was outstanding.)
   if (reconcilerFailed) return 'error';
-  await markLaneOk(env, laneKey, day);
+  if (!laneDone) await markLaneOk(env, laneKey, day);
   return 'ran';
 }
 
@@ -1222,10 +1248,25 @@ export async function maybeRunDailyRetentionJobs(env: Env, now = new Date()): Pr
  * unfinished lane is retried on the next same-day invocation instead of
  * being parked by the claim-before-run stamp. Dedicated lane crons
  * (deno/cronLanes.ts) call the lane functions directly and ignore DAILY_KEY.
+ *
+ * One scope exception to the suppression (CT-1562): the filer lane's
+ * house-reconciler receipt is keyed by EASTERN scope, which can widen
+ * mid-UTC-day after a clean early pass claimed DAILY_KEY. A suppressed
+ * invocation therefore still checks that one receipt, and when the
+ * current Eastern scope is unreconciled it gives the filer lane its
+ * scope catch-up (which runs only the outstanding reconciler). An
+ * 'error' from the catch-up releases DAILY_KEY, mirroring the full-pass
+ * rule below.
  */
 export async function maybeRunDailyJobs(env: Env, now = new Date()): Promise<void> {
   const day = now.toISOString().slice(0, 10);
-  if (!(await stampDaily(env, DAILY_KEY, day))) return;
+  if (!(await stampDaily(env, DAILY_KEY, day))) {
+    const scope = await houseReconcilerScope(env, now);
+    if (!(await laneHasSucceeded(env, FILER_RECONCILER_KEY, scope.key))) {
+      if ((await maybeRunDailyFilerJobs(env, now)) === 'error') await unstampDaily(env, DAILY_KEY);
+    }
+    return;
+  }
   const lanes = [
     maybeRunDailyMarketDataJobs,
     maybeRunDailySnapshotJob,
