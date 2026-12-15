@@ -95,7 +95,7 @@ struct TradeDetailView: View {
                         DetailSection("Timeline") {
                             DetailRow("Traded", trade.transaction.date.longDate)
                             DetailRow("Filed", trade.filing.filedDate.longDate)
-                            DetailRow("Discovered", trade.filing.firstSeenAt.longDate)
+                            DetailRow("Seen", trade.filing.firstSeenAt.longDate)
                         }
 
                         DetailSection("Company Info") {
@@ -274,6 +274,14 @@ struct TradeDetailView: View {
     @ViewBuilder
     private var filingButtons: some View {
         let hasArchivedPDF = !(trade.docId ?? "").isEmpty
+        let sourceLabel: String = {
+            switch (trade.member.chamber ?? "").lowercased() {
+            case "house": return "View on House Site"
+            case "senate": return "View on Senate Site"
+            case "executive": return "View on OGE Site"
+            default: return "View Source Filing"
+            }
+        }()
         let sourceURL: URL? = {
             guard let raw = trade.filing.sourceUrl,
                   let url = URL(string: raw),
@@ -292,7 +300,7 @@ struct TradeDetailView: View {
                                 ProgressView()
                                     .controlSize(.small)
                             }
-                            Label("Filing PDF", systemImage: "doc.richtext")
+                            Label("Filing PDF (Premium)", systemImage: "doc.richtext")
                         }
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
@@ -309,7 +317,7 @@ struct TradeDetailView: View {
                     Button {
                         openURL(sourceURL)
                     } label: {
-                        Label("Source Filing", systemImage: "doc.text.magnifyingglass")
+                        Label(sourceLabel, systemImage: "doc.text.magnifyingglass")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)

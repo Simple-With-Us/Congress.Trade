@@ -99,6 +99,7 @@ struct PremiumSheet: View {
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .frame(width: 22, alignment: .leading)
+                                    .accessibilityHidden(true)
                                 Text(benefit.text)
                                     .font(.subheadline)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -412,14 +413,18 @@ struct PremiumSheet: View {
         }
     }
 
-    /// The first product is the prominent one; the rest are bordered so the
-    /// screen has a single obvious primary action rather than two competing
-    /// filled buttons.
+    /// The annual product is the prominent one when it is offered (matching
+    /// the web paywall, which promotes Annual with its savings cue); otherwise
+    /// the first product is.  The rest are bordered so the screen has a single
+    /// obvious primary action rather than two competing filled buttons.
     @ViewBuilder
     private func purchaseButton(for product: Product) -> some View {
-        let isPrimary = product.id == products.first?.id
         let quote = PremiumPlanQuote(product: product, includeIntroOffer: isEligibleForIntroOffer)
         let allQuotes = products.compactMap { PremiumPlanQuote(product: $0, includeIntroOffer: isEligibleForIntroOffer) }
+        let hasAnnual = allQuotes.contains { $0.periodUnit == .year && $0.periodValue == 1 }
+        let isPrimary = hasAnnual
+            ? (quote?.periodUnit == .year && quote?.periodValue == 1)
+            : product.id == products.first?.id
         let subtitle = quote.flatMap { PremiumPricing.subtitle(for: $0, allQuotes: allQuotes) }
         let button = Button {
             Task { await purchase(product) }
