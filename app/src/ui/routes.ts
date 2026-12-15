@@ -45,6 +45,7 @@ import {
   ZILLA_SLAB_WOFF2,
   type StaticAsset,
 } from './assets.ts';
+import { SERVICE_WORKER_JS } from './serviceWorker.ts';
 import { applyOgMeta, resolveOgMeta, SITE } from './ogMeta.ts';
 import { mountAppLinks, testFlightUrl } from './appLinks.ts';
 import { DEFAULT_EXECUTIVE_TITLE, executiveTitleFor } from '../shared/executiveTitles.ts';
@@ -505,6 +506,13 @@ export function buildUiRouter(): Hono<{ Bindings: Env }> {
     c.body(SITE_WEBMANIFEST, 200, {
       'content-type': 'application/manifest+json; charset=utf-8',
       'cache-control': LONG,
+    }));
+  // CT-1639: the service worker script itself is never cached, so updates
+  // propagate on the next visit.
+  r.get('/sw.js', (c) =>
+    c.body(SERVICE_WORKER_JS, 200, {
+      'content-type': 'text/javascript; charset=utf-8',
+      'cache-control': 'no-cache',
     }));
 
   // Static legal pages (required for Stripe Checkout: ToS + Privacy URLs).

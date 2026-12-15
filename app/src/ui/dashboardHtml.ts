@@ -107,10 +107,12 @@ export const DASHBOARD_HTML = /* html */ `<!DOCTYPE html>
 <meta name="description" content="%META_DESCRIPTION%" />
 <link rel="canonical" href="%CANONICAL_URL%" />
 <meta name="theme-color" content="#ffffff" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <!-- Open Graph — placeholders filled server-side from deep-link query
      (?view=trends / ?ticker= / ?member=) so crawlers get the right card. -->
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Congress.Trade" />
+<meta property="og:locale" content="en_US" />
 <meta property="og:title" content="%OG_TITLE%" />
 <meta property="og:description" content="%OG_DESCRIPTION%" />
 <meta property="og:url" content="%OG_URL%" />
@@ -124,6 +126,7 @@ export const DASHBOARD_HTML = /* html */ `<!DOCTYPE html>
 <meta name="twitter:title" content="%TWITTER_TITLE%" />
 <meta name="twitter:description" content="%TWITTER_DESCRIPTION%" />
 <meta name="twitter:image" content="%TWITTER_IMAGE%" />
+<meta name="twitter:image:alt" content="%OG_IMAGE_ALT%" />
 <!-- Icons / PWA -->
 <link rel="icon" href="/favicon.ico?v=10" sizes="32x32" />
 <link rel="icon" type="image/png" href="/icon-192.png?v=10" sizes="192x192" /><!-- 512 stays manifest-only (CT-2459): a document icon link downloads 140 KB nobody renders at that size. -->
@@ -173,6 +176,15 @@ export const DASHBOARD_HTML = /* html */ `<!DOCTYPE html>
       }
     } catch (e) {}
   })();
+  // CT-1639: register the minimal service worker (shell + last feed)
+  // for the installable PWA; failures are non-fatal by design.  The
+  // registration lives in this boot script because the template
+  // allows exactly one inline script block (dashboardHtml.test.ts).
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('/sw.js').catch(function () {});
+    });
+  }
 </script>
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/inter-400.woff2">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/inter-600.woff2">

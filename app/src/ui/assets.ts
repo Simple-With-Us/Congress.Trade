@@ -102,14 +102,19 @@ export const OG_IMAGE_VERSION = '24';
 /** Absolute path to the public asset root (for tests / tooling). */
 export const PUBLIC_ASSETS_DIR = PUBLIC_DIR;
 
+
 export const SITE_WEBMANIFEST = JSON.stringify({
   name: 'Congress.Trade',
   short_name: 'Congress.Trade',
   description: 'STOCK Act disclosures from the House, Senate, and Executive Branch, plus premium webhooks.',
   start_url: '/',
   display: 'standalone',
-  background_color: '#08111f',
-  theme_color: '#08111f',
+  // CT-1639: the product default theme is light (#eff3f8 page, white
+  // chrome — the same values the document's theme-color meta carries), so
+  // the installed-app splash and Android title bar match the app instead
+  // of flashing dark navy over a light UI.
+  background_color: '#eff3f8',
+  theme_color: '#ffffff',
   icons: [
     { src: '/icon-192.png?v=10', sizes: '192x192', type: 'image/png', purpose: 'any' },
     { src: '/icon-512.png?v=10', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
