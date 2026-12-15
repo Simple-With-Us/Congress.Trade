@@ -170,7 +170,7 @@ struct PeopleDirectoryView: View {
                                 Text(
                                     searchText.isEmpty
                                         ? "The directory fills in as filings are ingested."
-                                        : "Try a name, state (full or CA), party, or “CA Ro”."
+                                        : "Try a name, a state (California or CA), a party, or a combination like “CA Ro”."
                                 )
                             }
                             .padding(.top, 40)
