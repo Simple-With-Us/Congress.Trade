@@ -109,6 +109,19 @@ async function stampDaily(env: Env, key: string, day: string): Promise<boolean> 
   }
 }
 
+/** Release a claim-before-run day stamp (the inverse of stampDaily). Used
+ *  by the legacy combined entry when a lane ends in 'error': that lane's
+ *  work is NOT done for the day, so the combined stamp must not suppress
+ *  a same-day retry. Best-effort; a failed delete just leaves the stamp
+ *  as the backstop. */
+async function unstampDaily(env: Env, key: string): Promise<void> {
+  try {
+    await env.CONFIG_KV.delete(key);
+  } catch {
+    // Best effort — see above.
+  }
+}
+
 /**
  * The only part of KV the daily lane stamps use.  Env's CONFIG_KV satisfies
  * it, and tests can supply a plain typed in-memory store without casting a
@@ -984,6 +997,14 @@ export async function maybeRunDailySnapshotJob(env: Env, now = new Date()): Prom
   return 'ran';
 }
 
+/** Stage receipts inside the filer lane (CT-1562): stamp-on-success markers,
+ *  same semantics as the lane stamps, recording that the stages block /
+ *  the house reconciler have completed for the day. A retry tick consults
+ *  them and runs only the work still missing, so a failed-then-recovered
+ *  reconciler never re-runs completed stages. */
+const FILER_STAGES_KEY = LANE_KEY_PREFIX + 'filer-stages';
+const FILER_RECONCILER_KEY = LANE_KEY_PREFIX + 'filer-house-reconciler';
+
 /**
  * Daily lane 3 — filer data (order matters):
  *   1. identity sync — resolve bioguide + campaign-sign display names +
@@ -992,6 +1013,9 @@ export async function maybeRunDailySnapshotJob(env: Env, now = new Date()): Prom
  *   3. committee sync — filers.committees from congress-legislators + House
  *      Clerk MemberData (committee sector conflicts + politician drawer)
  *   4. ticker backfill — name-but-no-ticker row resolution
+ *   5. house reconciler — diff the DB against the official bulk XML index
+ *      (both index years during the January overlap window) and re-enqueue
+ *      missed docs
  *
  * All COALESCE-preserving / idempotent, bounded, and best-effort. Committee
  * sync used to be admin-only and went stale after one-off runs; it is now
@@ -1001,70 +1025,86 @@ export async function maybeRunDailyFilerJobs(env: Env, now = new Date()): Promis
   const day = now.toISOString().slice(0, 10);
   const laneKey = LANE_KEY_PREFIX + 'filer';
   if (await laneHasSucceeded(env, laneKey, day)) return 'stamped';
-  if (await dailyBudgetExceeded(env, 'identity sync')) return 'budget';
 
-  try {
-    const r = await runIdentitySync(env);
-    console.log('identity sync:', JSON.stringify({
-      scanned: r.filersScanned,
-      bioguideResolved: r.bioguideResolved,
-      displayNamesSet: r.displayNamesSet,
-      unresolved: r.unresolved,
-      chambersCorrected: r.chambersCorrected,
-      staleResolutionsFixed: r.staleResolutionsFixed,
-    }));
-  } catch (err) {
-    console.warn('identity sync failed:', (err as Error).message);
-    // Don't stamp on throw — let the next tick retry.
-    return 'budget';
+  // Stages 1–4. Skipped wholesale when their stage receipt is already
+  // stamped for today — that is what makes a reconciler-only retry cheap:
+  // before the receipt existed, the retry re-ran identity/photos/committees
+  // and the ticker backfill consumed a second 5,000-row page (CT-1562).
+  if (!(await laneHasSucceeded(env, FILER_STAGES_KEY, day))) {
+    if (await dailyBudgetExceeded(env, 'identity sync')) return 'budget';
+
+    try {
+      const r = await runIdentitySync(env);
+      console.log('identity sync:', JSON.stringify({
+        scanned: r.filersScanned,
+        bioguideResolved: r.bioguideResolved,
+        displayNamesSet: r.displayNamesSet,
+        unresolved: r.unresolved,
+        chambersCorrected: r.chambersCorrected,
+        staleResolutionsFixed: r.staleResolutionsFixed,
+      }));
+    } catch (err) {
+      console.warn('identity sync failed:', (err as Error).message);
+      // Don't stamp on throw — let the next tick retry.
+      return 'budget';
+    }
+
+    if (await dailyBudgetExceeded(env, 'photo enrichment')) return 'budget';
+
+    try {
+      const r = await runPhotoEnrichment(env);
+      console.log('photo enrichment:', JSON.stringify(r));
+    } catch (err) {
+      console.warn('photo enrichment failed:', (err as Error).message);
+    }
+
+    if (await dailyBudgetExceeded(env, 'committee sync')) return 'budget';
+
+    try {
+      const r = await runCommitteeSync(env);
+      console.log('committee sync:', JSON.stringify(r));
+    } catch (err) {
+      console.warn('committee sync failed:', (err as Error).message);
+    }
+
+    if (await dailyBudgetExceeded(env, 'ticker backfill')) return 'budget';
+
+    try {
+      // Cursor-paged: most ticker-less rows are bonds/funds/private assets that never
+      // resolve, so an unpaged "lowest 5000 ids" scan would re-read the same rows
+      // forever and never reach the rest (board row 16b46688).  The cursor advances
+      // through the whole table over successive days, then wraps.
+      const cursor = await readTickerBackfillCursor(env);
+      const r = await runTickerBackfill(env, TICKER_BACKFILL_BATCH, { afterId: cursor });
+      const next = r && r.scanned >= TICKER_BACKFILL_BATCH && r.lastId ? r.lastId : '';
+      await writeTickerBackfillCursor(env, next);
+      if (r) console.log('ticker backfill:', JSON.stringify({ scanned: r.scanned, resolved: r.resolved, wrapped: next === '' }));
+    } catch (err) {
+      console.warn('ticker backfill failed:', (err as Error).message);
+    }
+
+    await markLaneOk(env, FILER_STAGES_KEY, day);
   }
 
-  if (await dailyBudgetExceeded(env, 'photo enrichment')) return 'budget';
-
-  try {
-    const r = await runPhotoEnrichment(env);
-    console.log('photo enrichment:', JSON.stringify(r));
-  } catch (err) {
-    console.warn('photo enrichment failed:', (err as Error).message);
-  }
-
-  if (await dailyBudgetExceeded(env, 'committee sync')) return 'budget';
-
-  try {
-    const r = await runCommitteeSync(env);
-    console.log('committee sync:', JSON.stringify(r));
-  } catch (err) {
-    console.warn('committee sync failed:', (err as Error).message);
-  }
-
-  if (await dailyBudgetExceeded(env, 'ticker backfill')) return 'budget';
-
-  try {
-    // Cursor-paged: most ticker-less rows are bonds/funds/private assets that never
-    // resolve, so an unpaged "lowest 5000 ids" scan would re-read the same rows
-    // forever and never reach the rest (board row 16b46688).  The cursor advances
-    // through the whole table over successive days, then wraps.
-    const cursor = await readTickerBackfillCursor(env);
-    const r = await runTickerBackfill(env, TICKER_BACKFILL_BATCH, { afterId: cursor });
-    const next = r && r.scanned >= TICKER_BACKFILL_BATCH && r.lastId ? r.lastId : '';
-    await writeTickerBackfillCursor(env, next);
-    if (r) console.log('ticker backfill:', JSON.stringify({ scanned: r.scanned, resolved: r.resolved, wrapped: next === '' }));
-  } catch (err) {
-    console.warn('ticker backfill failed:', (err as Error).message);
-  }
   if (await dailyBudgetExceeded(env, 'house reconciler')) return 'budget';
 
+  // Step 5, with its own receipt: a failure leaves BOTH the reconciler
+  // receipt and the lane stamp unset, so the next tick retries only this
+  // step (stages above stay complete) until reconciliation completes.
   let reconcilerFailed = false;
-  try {
-    // CT-1562: the House reconciler was written but never scheduled, so
-    // missed House filings were only caught by manual recovery endpoints.
-    // It diffs the DB against the official bulk XML index and re-enqueues
-    // missed docs itself (insertFilingIfNew inside runHouseReconciler).
-    await runHouseReconciler(env, now);
-    console.log('house reconciler: ran');
-  } catch (err) {
-    reconcilerFailed = true;
-    console.warn('house reconciler failed:', (err as Error).message);
+  if (!(await laneHasSucceeded(env, FILER_RECONCILER_KEY, day))) {
+    try {
+      // CT-1562: the House reconciler was written but never scheduled, so
+      // missed House filings were only caught by manual recovery endpoints.
+      // It diffs the DB against the official bulk XML index and re-enqueues
+      // missed docs itself (insertFilingIfNew inside runHouseReconciler).
+      await runHouseReconciler(env, now);
+      console.log('house reconciler: ran');
+      await markLaneOk(env, FILER_RECONCILER_KEY, day);
+    } catch (err) {
+      reconcilerFailed = true;
+      console.warn('house reconciler failed:', (err as Error).message);
+    }
   }
 
   // Stamp-on-success for the filer lane. See LANE_KEY_PREFIX block at the
@@ -1177,8 +1217,11 @@ export async function maybeRunDailyRetentionJobs(env: Env, now = new Date()): Pr
  * the internal cron is disabled, and tests). Runs all four daily lanes in
  * chain order, preserving the original semantics: one DAILY_KEY stamp
  * suppresses repeat calls same-day, and a D1-budget trip in any lane ends
- * the whole pass. Dedicated lane crons (deno/cronLanes.ts) call the lane
- * functions directly and ignore DAILY_KEY.
+ * the whole pass. One correction to the original semantics (CT-1562): a
+ * lane ending in 'error' releases the DAILY_KEY stamp again, so an
+ * unfinished lane is retried on the next same-day invocation instead of
+ * being parked by the claim-before-run stamp. Dedicated lane crons
+ * (deno/cronLanes.ts) call the lane functions directly and ignore DAILY_KEY.
  */
 export async function maybeRunDailyJobs(env: Env, now = new Date()): Promise<void> {
   const day = now.toISOString().slice(0, 10);
@@ -1189,7 +1232,21 @@ export async function maybeRunDailyJobs(env: Env, now = new Date()): Promise<voi
     maybeRunDailyFilerJobs,
     maybeRunDailyRetentionJobs,
   ];
+  let laneError = false;
   for (const lane of lanes) {
-    if ((await lane(env, now)) === 'budget') return;
+    const status = await lane(env, now);
+    if (status === 'budget') {
+      if (laneError) await unstampDaily(env, DAILY_KEY);
+      return;
+    }
+    if (status === 'error') laneError = true;
   }
+  // A lane that ended in 'error' — e.g. the filer lane's house reconciler
+  // (CT-1562) — has not completed today's work, and its own stamp-on-success
+  // lane stamp is unset. Release the combined stamp as well, so the next
+  // invocation retries the unfinished lane the same day instead of the
+  // claim-before-run stamp parking it until tomorrow. Completed lanes
+  // keep their own stamps (and the filer lane its stage receipts), so the
+  // retry runs only the work still missing.
+  if (laneError) await unstampDaily(env, DAILY_KEY);
 }
