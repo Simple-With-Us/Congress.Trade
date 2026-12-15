@@ -34,15 +34,51 @@ function toIsoDate(value: string): string {
  * so it is accounted separately and also leaves the run incomplete —
  * compare completion is not queue completion.
  */
-export async function runHouseReconciler(env: Env, now: Date): Promise<void> {
-  const year = Number(
-    new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric' }).format(now),
-  );
+/**
+ * The Eastern scope a reconciliation run at `now` covers: the Eastern
+ * (America/New_York) calendar date, the index years in scope for that
+ * date, and a receipt key joining the two. This is the ONE definition of
+ * the scope — runHouseReconciler reconciles exactly these years, and the
+ * daily filer lane stamps its reconciler receipt with this key, so the
+ * receipt can never claim a scope the comparison did not cover.
+ *
+ * The key matters because the scope is Eastern while the filer lane's
+ * other receipts (lane stamp, enrichment stages) are UTC-day keyed: ET
+ * midnight falls at 05:00/06:00 UTC, inside the UTC day, so the scope can
+ * widen mid-UTC-day (Jan 1, 05:37 UTC is the first moment the scope is
+ * [2027, 2026], hours after the 00:37 UTC tick reconciled [2026] and
+ * stamped the UTC day). Two moments share a key only when they share
+ * the Eastern date AND the archive scope.
+ */
+export interface HouseReconcilerScope {
+  /** Eastern calendar date the scope belongs to, ISO format. */
+  etDate: string;
+  /** Index years in scope for that Eastern date, current year first. */
+  years: number[];
+  /** Receipt key: `${etDate}|${years ascending, comma-joined}`. */
+  key: string;
+}
 
+export async function houseReconcilerScope(env: Env, now: Date): Promise<HouseReconcilerScope> {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const part = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  const year = Number(part('year'));
+  const etDate = `${part('year')}-${part('month')}-${part('day')}`;
   const years = [year];
   if (inHousePriorYearWindow(now, await housePriorYearOverlapDays(env))) {
     years.push(year - 1);
   }
+  const key = `${etDate}|${[...years].sort((a, b) => a - b).join(',')}`;
+  return { etDate, years, key };
+}
+
+export async function runHouseReconciler(env: Env, now: Date): Promise<void> {
+  const { years } = await houseReconcilerScope(env, now);
 
   const incomplete: string[] = [];
   for (const y of years) {
