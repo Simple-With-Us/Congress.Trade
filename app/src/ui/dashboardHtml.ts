@@ -608,7 +608,6 @@ ${speedProofSectionHtml('trends')}
           <option value="senate">Senate</option>
           <option value="executive">Executive</option>
         </select>
-        <button class="btn ghost sm" onclick="refreshDirectory()">Refresh</button>
       </div>
       <div class="table-wrap people-table-wrap" id="peopleTableWrap"><table id="peopleTable" class="people-table">
         <thead><tr id="peopleHead">
@@ -713,7 +712,7 @@ ${speedProofSectionHtml('trends')}
           <option value="sse">Live Stream</option><option value="webhook">Webhook</option>
         </select>
         <label class="field-vh-label" for="newTarget">Target URL</label>
-        <input id="newTarget" type="url" inputmode="url" autocomplete="url" aria-describedby="subsMsg" placeholder="target URL (webhook only)" style="flex:1 1 100%;min-width:0" disabled />
+        <input id="newTarget" type="url" inputmode="url" autocomplete="url" aria-describedby="subsMsg" placeholder="Target URL (webhook only)" style="flex:1 1 100%;min-width:0" disabled />
         <label class="field-vh-label" for="newTickers">Tickers</label>
         <input id="newTickers" placeholder="Tickers, separated by commas (optional)" style="flex:1 1 100%;min-width:0" disabled />
         <label class="field-vh-label" for="newMembers">Members</label>
