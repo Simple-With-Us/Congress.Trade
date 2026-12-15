@@ -1053,7 +1053,7 @@ ${speedProofSectionHtml('admin')}
     <p class="note" id="pricingProof" style="text-align:center"></p>
     <ul class="feature-list" id="pricingFeatures">
       <li>Full-history CSV export with ticker, member, type, chamber, and date filters</li>
-      <li>Instant filing alerts — signed webhooks (HMAC-verified) to any URL</li>
+      <li>Fast filing alerts — signed webhooks (HMAC-verified) to any URL</li>
       <li>Live SSE stream of every new filing — no polling</li>
       <li>Proprietary enrichment data in every payload</li>
       <li>Mobile push notifications when a new filing lands</li>

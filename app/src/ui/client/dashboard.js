@@ -9769,7 +9769,7 @@ function newBillingRequestId() {
 // intent.  Do not re-introduce per-intent feature lists.
 var PREMIUM_FEATURES = [
   'Full-history CSV export with ticker, member, type, chamber, and date filters',
-  'Instant filing alerts — signed webhooks (HMAC-verified) to any URL',
+  'Fast filing alerts — signed webhooks (HMAC-verified) to any URL',
   'Live SSE stream of every new filing — no polling',
   'Proprietary enrichment data in every payload',
   'Mobile push notifications when a new filing lands',
@@ -9779,17 +9779,17 @@ var PREMIUM_FEATURES = [
 function pricingCopy(intent) {
   if (intent === 'alerts') return {
     title: 'Get the Filing First',
-    sub: 'Free users see filings when they check the site.  Premium pushes them to you the moment our scout ingests — via signed webhooks or a live SSE stream.',
+    sub: 'Free users see filings when they check the site.  Premium pushes them to you within about a minute after we ingest them — via signed webhooks or a live SSE stream.',
     features: PREMIUM_FEATURES,
   };
   if (intent === 'export') return {
     title: 'Export Full History',
-    sub: 'Premium unlocks full-history CSV downloads of every disclosed trade, plus instant delivery via webhook or SSE.',
+    sub: 'Premium unlocks full-history CSV downloads of every disclosed trade, plus delivery within about a minute via webhook or SSE.',
     features: PREMIUM_FEATURES,
   };
   return {
     title: 'Premium',
-    sub: 'The public dashboard stays free.  Premium gets full-history CSV export and the filing the moment we see it.',
+    sub: 'The public dashboard stays free.  Premium gets full-history CSV export and the filing within about a minute of when we see it.',
     features: PREMIUM_FEATURES,
   };
 }
