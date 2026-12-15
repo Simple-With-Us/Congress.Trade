@@ -703,6 +703,20 @@ export function inHousePriorYearWindow(now: Date, overlapDays: number): boolean 
   return lookup('month') === 1 && lookup('day') <= overlapDays;
 }
 
+/** The resolved prior-year overlap window (days), from the same tunable the
+ *  watcher polls with. Exported so the House reconciler (houseReconciler.ts)
+ *  backstops exactly the years the watcher sweeps — one definition of the
+ *  split coverage, shared by both paths (CT-1562). */
+export async function housePriorYearOverlapDays(env: Env): Promise<number> {
+  return tunableInt(
+    env,
+    'HOUSE_PRIOR_YEAR_OVERLAP_DAYS',
+    DEFAULT_HOUSE_PRIOR_YEAR_OVERLAP_DAYS,
+    0,
+    31,
+  );
+}
+
 /**
  * Poll the House yearly bulk index, diff against D1, enqueue new PTRs.
  * Throws on any failure (caught by the per-source guard in runWatcher).
@@ -732,13 +746,7 @@ async function pollHouse(
   // and would otherwise never be discovered.  Fail-soft: a prior-year fetch
   // problem (including a per-source 7s timeout after current-year succeeded)
   // must not fail the current-year poll unless the outer tickSignal aborted.
-  const overlapDays = await tunableInt(
-    env,
-    'HOUSE_PRIOR_YEAR_OVERLAP_DAYS',
-    DEFAULT_HOUSE_PRIOR_YEAR_OVERLAP_DAYS,
-    0,
-    31,
-  );
+  const overlapDays = await housePriorYearOverlapDays(env);
   if (inHousePriorYearWindow(now, overlapDays)) {
     try {
       const lastIso = env.CONFIG_KV ? await env.CONFIG_KV.get(HOUSE_PRIOR_YEAR_KV_KEY) : null;
