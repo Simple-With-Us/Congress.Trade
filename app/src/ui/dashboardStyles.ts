@@ -1251,7 +1251,7 @@ export const DASHBOARD_CSS = /* css */ `
      labels beneath them. A reserved height keeps every column the same
      total height regardless of label content, so all bars share one baseline
      above the label row and never dip below it. */
-  .tlbl { display:block; height:13px; line-height:13px; font-size:11px; color: var(--text-dim); font-family: var(--mono); white-space:nowrap; }
+  .tlbl { display:block; min-height:13px; line-height:13px; font-size:11px; color: var(--text-dim); font-family: var(--mono); white-space:nowrap; }
   .legend { display:flex; gap:14px; font-size:12px; color: var(--text-dim); margin-bottom:6px; }
   .legend .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:middle; }
   .legend .sw.buy { background: var(--buy); } .legend .sw.sell { background: var(--sell); }
@@ -3272,6 +3272,15 @@ export const DASHBOARD_CSS = /* css */ `
     html[data-theme="light"] nav.tabs { background: #fff; }
     html[data-theme="dark"] nav.tabs { background: #1c1c1e; }
     .acct-mobile-menu > a.btn { display: flex; align-items: center; min-height: 48px; font-size: 16px; box-sizing: border-box; }
+  }
+  /* CT-1758: forced-colors mode (Windows High Contrast) drops box-shadow
+     and background color, which are how the selected filter chips show
+     their state; give those states and focus a system-color outline or
+     border that survives forced colors. */
+  @media (forced-colors: active) {
+    :focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+    .branch-toggle.on, .party-chip.on, .side-chip.on { outline: 2px solid Highlight; outline-offset: -2px; }
+    .avatar.party-D::after, .avatar.party-R::after, .avatar.party-O::after { border-color: CanvasText; }
   }
 `;
 
