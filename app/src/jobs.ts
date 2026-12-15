@@ -1054,6 +1054,7 @@ export async function maybeRunDailyFilerJobs(env: Env, now = new Date()): Promis
   }
   if (await dailyBudgetExceeded(env, 'house reconciler')) return 'budget';
 
+  let reconcilerFailed = false;
   try {
     // CT-1562: the House reconciler was written but never scheduled, so
     // missed House filings were only caught by manual recovery endpoints.
@@ -1062,12 +1063,18 @@ export async function maybeRunDailyFilerJobs(env: Env, now = new Date()): Promis
     await runHouseReconciler(env, now);
     console.log('house reconciler: ran');
   } catch (err) {
+    reconcilerFailed = true;
     console.warn('house reconciler failed:', (err as Error).message);
   }
 
   // Stamp-on-success for the filer lane. See LANE_KEY_PREFIX block at the
   // top of this file for why this is set ONLY after identity + photos +
-  // committees + ticker backfill all reached this point.
+  // committees + ticker backfill all reached this point. A reconciler
+  // failure must NOT stamp: the catch above used to fall through and mark
+  // the lane OK for the day even when reconciliation never completed
+  // (CT-1562). Mirror the market-data lane's CT-2409 rule — leave the
+  // stamp unset so the next hourly tick retries the lane.
+  if (reconcilerFailed) return 'error';
   await markLaneOk(env, laneKey, day);
   return 'ran';
 }
