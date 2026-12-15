@@ -30,7 +30,7 @@ vi.mock('../watcher', async (importOriginal) => ({
   insertFilingIfNew: mocks.insertFilingIfNew,
 }));
 
-import { runHouseReconciler } from '../houseReconciler.ts';
+import { runHouseReconciler, houseReconcilerScope } from '../houseReconciler.ts';
 
 function fakeEnv(): Env {
   const kv = new Map<string, string>();
@@ -198,6 +198,39 @@ describe('runHouseReconciler — New Year overlap (CT-1562)', () => {
       runHouseReconciler(env, new Date('2026-07-10T12:00:00.000Z')),
     ).resolves.toBeUndefined();
     expect(mocks.fetchHouseIndex.mock.calls.map((c) => c[0])).toEqual([2026]);
+  });
+
+  it('scope helper pins the three rollover ticks: tick 2 widens, tick 3 shares tick 2\u2019s key', async () => {
+    // The receipt key the filer lane stamps (CT-1562). Tick 1 (Jan 1,
+    // 00:37 UTC) is still Dec 31 in ET — 2026 only. Tick 2 (05:37 UTC)
+    // is the first moment of ET Jan 1 — the scope widens to 2027+2026
+    // and the key changes, so a receipt stamped at tick 1 cannot stand
+    // in for it. Tick 3 (Jan 2, 00:37 UTC) is ET Jan 1 again — the same
+    // key as tick 2, so the wider comparison, once run at tick 2, is
+    // not re-run: both archives are in ET Jan 1's comparison.
+    const env = fakeEnv();
+    await expect(houseReconcilerScope(env, new Date('2027-01-01T00:37:00.000Z'))).resolves.toEqual({
+      etDate: '2026-12-31',
+      years: [2026],
+      key: '2026-12-31|2026',
+    });
+    await expect(houseReconcilerScope(env, new Date('2027-01-01T05:37:00.000Z'))).resolves.toEqual({
+      etDate: '2027-01-01',
+      years: [2027, 2026],
+      key: '2027-01-01|2026,2027',
+    });
+    await expect(houseReconcilerScope(env, new Date('2027-01-02T00:37:00.000Z'))).resolves.toEqual({
+      etDate: '2027-01-01',
+      years: [2027, 2026],
+      key: '2027-01-01|2026,2027',
+    });
+    // Window close: ET Jan 15 is past the default 14-day overlap, so
+    // the prior year leaves the scope and the key changes again.
+    await expect(houseReconcilerScope(env, new Date('2027-01-15T05:37:00.000Z'))).resolves.toEqual({
+      etDate: '2027-01-15',
+      years: [2027],
+      key: '2027-01-15|2027',
+    });
   });
 
   it('a current-year index failure fails the run (no silent clean bill)', async () => {
