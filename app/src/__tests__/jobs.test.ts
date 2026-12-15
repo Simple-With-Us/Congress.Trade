@@ -22,6 +22,21 @@ const mocks = vi.hoisted(() => ({
   isD1RowBudgetExceeded: vi.fn(),
   dbRun: vi.fn(),
   runHouseReconciler: vi.fn(),
+  // Faithful stand-in for houseReconciler.houseReconcilerScope with the
+  // default 14-day prior-year overlap (the lane tests never tune it):
+  // the Eastern date plus the index years in scope for that date. The
+  // real helper is pinned directly in houseReconciler.test.ts.
+  houseReconcilerScope: vi.fn(async (_env: unknown, now: Date) => {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(now);
+    const part = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+    const year = Number(part('year'));
+    const years = [year];
+    if (Number(part('month')) === 1 && Number(part('day')) <= 14) years.push(year - 1);
+    const etDate = `${part('year')}-${part('month')}-${part('day')}`;
+    return { etDate, years, key: `${etDate}|${[...years].sort((a, b) => a - b).join(',')}` };
+  }),
 }));
 
 vi.mock('../secrets/infisical', async (importOriginal) => {
@@ -73,6 +88,7 @@ vi.mock('../shared/d1Budget', () => ({
 }));
 vi.mock('../ingestion/houseReconciler', () => ({
   runHouseReconciler: mocks.runHouseReconciler,
+  houseReconcilerScope: mocks.houseReconcilerScope,
 }));
 // Only `run` is stubbed (retention sweep DELETEs); everything else stays real
 // so transitive importers of shared/db keep their actual helpers.
@@ -199,6 +215,39 @@ describe('maybeRunDailyJobs secret resolution', () => {
     await maybeRunDailyJobs(env, t2);
     expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(2);
     expect(mocks.runIdentitySync).toHaveBeenCalledTimes(1);
+  });
+
+  it('legacy pass, New Year rollover, clean pass: the outer guard does not suppress the widened Eastern scope (CT-1562)', async () => {
+    // The same three ticks as the direct-route fixture, through the
+    // legacy combined entry point. Tick 1's clean pass claims DAILY_KEY
+    // for UTC Jan 1; at tick 2 the claim-before-run outer guard used to
+    // return before any lane ran, parking the 2027+2026 comparison
+    // until Jan 2 even though the Eastern scope widened at 05:37 UTC.
+    // The guard must still let the filer lane's Eastern-scope catch-up
+    // through — the reconciler runs for the new scope, nothing else
+    // does — and at tick 3 (a new UTC day) the full pass runs on the
+    // lanes' own cadence with no third reconciler run, ET Jan 1's scope
+    // having been reconciled at tick 2.
+    const env = fakeEnv();
+    const t1 = new Date('2027-01-01T00:37:00.000Z');
+    const t2 = new Date('2027-01-01T05:37:00.000Z');
+    const t3 = new Date('2027-01-02T00:37:00.000Z');
+
+    await maybeRunDailyJobs(env, t1);
+    expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(1);
+    expect(mocks.runIdentitySync).toHaveBeenCalledTimes(1);
+    expect(mocks.runBulkSnapshot).toHaveBeenCalledTimes(1);
+
+    await maybeRunDailyJobs(env, t2);
+    expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(2);
+    expect(mocks.runHouseReconciler.mock.calls[1][1]).toEqual(t2);
+    expect(mocks.runIdentitySync).toHaveBeenCalledTimes(1);
+    expect(mocks.runBulkSnapshot).toHaveBeenCalledTimes(1);
+
+    await maybeRunDailyJobs(env, t3);
+    expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(2);
+    expect(mocks.runIdentitySync).toHaveBeenCalledTimes(2);
+    expect(mocks.runBulkSnapshot).toHaveBeenCalledTimes(2);
   });
 
   it('caps retention batches per table when the backlog never drains', async () => {
@@ -530,6 +579,62 @@ describe('staggered daily lanes', () => {
     expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(2);
 
     expect(await maybeRunDailyFilerJobs(env, t2)).toBe('stamped');
+  });
+
+  it('New Year rollover, clean pass: the reconciler receipt follows EASTERN scope across three ticks (CT-1562)', async () => {
+    // Jet's no-failure three-tick fixture. Nothing fails anywhere — the
+    // question is purely which archive scope each tick reconciles.
+    //   tick 1 — Jan 1, 00:37 UTC (Dec 31, 19:37 ET): the Eastern scope
+    //     is 2026 only; the lane runs and stamps UTC Jan 1.
+    //   tick 2 — Jan 1, 05:37 UTC (Jan 1, 00:37 ET): the Eastern scope
+    //     has widened to 2027+2026 but the UTC day has not changed. A
+    //     UTC-day reconciler receipt reads 'stamped' here and parks the
+    //     wider comparison until Jan 2 — a possible daily-backstop delay
+    //     (the watcher still discovers intraday; this proves no filing
+    //     miss). The reconciler must run for the new Eastern scope,
+    //     WITHOUT re-running the enrichment stages or re-processing a
+    //     ticker page.
+    //   tick 3 — Jan 2, 00:37 UTC (Jan 1, 19:37 ET): a new UTC day, so
+    //     the enrichment stages run on their own cadence and the ticker
+    //     backfill takes the NEXT page from its saved cursor (not a
+    //     duplicate) — while the Eastern scope is unchanged since
+    //     tick 2, so the reconciler does not re-run: both archives were
+    //     already compared for ET Jan 1 at tick 2.
+    const t1 = new Date('2027-01-01T00:37:00.000Z');
+    const t2 = new Date('2027-01-01T05:37:00.000Z');
+    const t3 = new Date('2027-01-02T00:37:00.000Z');
+    mocks.runTickerBackfill
+      .mockResolvedValueOnce({ scanned: 5000, resolved: 3, lastId: 'row-5000' })
+      .mockResolvedValue({ scanned: 5000, resolved: 1, lastId: 'row-10000' });
+    const env = laneEnv();
+
+    expect(await maybeRunDailyFilerJobs(env, t1)).toBe('ran');
+    expect(mocks.runIdentitySync).toHaveBeenCalledTimes(1);
+    expect(mocks.runPhotoEnrichment).toHaveBeenCalledTimes(1);
+    expect(mocks.runCommitteeSync).toHaveBeenCalledTimes(1);
+    expect(mocks.runTickerBackfill).toHaveBeenCalledTimes(1);
+    expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(1);
+    expect(mocks.runHouseReconciler.mock.calls[0][1]).toEqual(t1);
+
+    expect(await maybeRunDailyFilerJobs(env, t2)).toBe('ran');
+    expect(mocks.runIdentitySync).toHaveBeenCalledTimes(1);
+    expect(mocks.runPhotoEnrichment).toHaveBeenCalledTimes(1);
+    expect(mocks.runCommitteeSync).toHaveBeenCalledTimes(1);
+    expect(mocks.runTickerBackfill).toHaveBeenCalledTimes(1);
+    expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(2);
+    expect(mocks.runHouseReconciler.mock.calls[1][1]).toEqual(t2);
+
+    expect(await maybeRunDailyFilerJobs(env, t3)).toBe('ran');
+    expect(mocks.runIdentitySync).toHaveBeenCalledTimes(2);
+    expect(mocks.runPhotoEnrichment).toHaveBeenCalledTimes(2);
+    expect(mocks.runCommitteeSync).toHaveBeenCalledTimes(2);
+    expect(mocks.runTickerBackfill).toHaveBeenCalledTimes(2);
+    // The second ticker page starts at the first page's saved cursor —
+    // the next page of the sweep, never a re-processed duplicate.
+    expect(
+      mocks.runTickerBackfill.mock.calls.map((c) => (c[2] as { afterId?: string })?.afterId),
+    ).toEqual(['', 'row-5000']);
+    expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(2);
   });
 
   it('retention lane runs both retention sweeps', async () => {
