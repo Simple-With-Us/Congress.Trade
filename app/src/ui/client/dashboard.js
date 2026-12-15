@@ -2008,6 +2008,8 @@ function txToRow(tx) {
     // identifiers for the detail drawers (trade / asset / politician)
     id: tx.id || '',
     docId: tx.docId || '',
+    sourceUrl: tx.sourceUrl || '',
+    pdfUrl: tx.pdfUrl || '',
     filerId: tx.filerId || '',
     isOption: !!tx.isOption,
     rawText: tx.rawText || '',
@@ -8975,9 +8977,11 @@ function miniTradeDateHtml(t) {
 function miniTradeDateOnlyHtml(t) {
   return '<div class="mini-date"><span>' + esc(dateText(t.txDate)) + '</span></div>';
 }
-function miniSourceLinkHtml(url) {
-  var safe = safeDocUrl(url);
-  return safe ? '<a class="mini-source-link" href="' + esc(safe) + '" target="_blank" rel="noopener noreferrer">Source</a>' : '';
+function miniSourceLinkHtml(row) {
+  var original = officialTradeFilingUrl(row.sourceUrl);
+  var archived = archivedTradeFilingUrl(row.docId, row.pdfUrl);
+  return (original ? '<a class="mini-source-link" href="' + esc(original) + '" target="_blank" rel="noopener noreferrer">Source</a>' : '') +
+    (archived ? '<a class="mini-source-link" href="' + esc(archived) + '" target="_blank" rel="noopener noreferrer">Archive (Premium)</a>' : '');
 }
 function analyticsTradeRow(t, ctx) {
   ctx = ctx || {};
@@ -9059,7 +9063,7 @@ function openAsset(ticker) {
       return '<tr class="row clickable" data-txid="' + esc(tradeRow.id) + '" title="Open trade details"><td class="muted">' + rowOpenBtnHtml('data-txid', tradeRow.id, 'Open trade details') + miniTradeDateHtml(t) + '</td>' +
         '<td>' + actionCell + '</td>' +
         '<td>' + member + '</td>' +
-        '<td class="est">' + estUsd(t.estValueUsd) + miniSourceLinkHtml(t.pdfUrl || t.sourceUrl) + '</td></tr>';
+        '<td class="est">' + estUsd(t.estValueUsd) + miniSourceLinkHtml(tradeRow) + '</td></tr>';
     }).join('');
     // Owner punch list #13(f): sticky-header summary for the ticker drawer.
     var topbarTitle = esc(d.ticker) + ((companyName && companyName !== d.ticker) ? '<span class="dot-sep">  |  </span>' + esc(companyName) : '');
@@ -9172,7 +9176,7 @@ function openMember(filerId) {
       var actionCell = actionBadge(t.txType) + (t.source === 'manual' ? '<span class="badge sm ghost" style="margin-left:4px" title="Manual Entry">M</span>' : '');
       return '<tr class="row clickable" data-txid="' + esc(tradeRow.id) + '" title="Open trade details"><td class="muted">' + rowOpenBtnHtml('data-txid', tradeRow.id, 'Open trade details') + miniTradeDateOnlyHtml(t) + '</td>' +
         '<td>' + actionCell + '</td><td>' + assetCell + '</td>' +
-        '<td class="est">' + estUsd(t.estValueUsd) + miniSourceLinkHtml(t.pdfUrl || t.sourceUrl) + '</td></tr>';
+        '<td class="est">' + estUsd(t.estValueUsd) + miniSourceLinkHtml(tradeRow) + '</td></tr>';
     }).join('');
     setDocumentTitle(name); // SEOSOCIAL-04: drawer-open path
     openDrawer(
@@ -9378,26 +9382,50 @@ function openTrade(row) {
       var pEl = el('tradePerf'); if (pEl) pEl.innerHTML = perfLineHtml(d, row.type);
     }).catch(function () {});
   }
-  // Load the source-filing link (checks direct URLs, reconstructed docId, API detail, or official portal fallback).
-  var sEl = el('tradeSource');
-  if (sEl) {
-    var initialUrl = row.pdfUrl || safeDocUrl(row.sourceUrl) || reconstructFilingUrl(row.docId) || fallbackDocPortalUrl(row);
-    if (initialUrl) {
-      sEl.innerHTML = '<a class="source-link" href="' + esc(initialUrl) + '" target="_blank" rel="noopener">🔗 View source filing</a>';
-    }
-    if (row.docId) {
-      fetch('/api/filings/' + encodeURIComponent(row.docId))
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (d) {
-          var elNow = el('tradeSource'); if (!elNow) return;
-          var url = (d && d.filing && (d.filing.pdfUrl || d.filing.sourceUrl)) || initialUrl || fallbackDocPortalUrl(row);
-          if (url) {
-            elNow.innerHTML = '<a class="source-link" href="' + esc(url) + '" target="_blank" rel="noopener">🔗 View source filing</a>';
-          }
-        })
-        .catch(function () {});
-    }
-  }
+  loadTradeFilingLinks(row);
+}
+/* Stored sourceUrl can be absent or point to a provider or a search page.
+   Only official, document-specific URLs get the free original link. */
+function officialTradeFilingUrl(value) {
+  if (!value) return '';
+  try {
+    var u = new URL(value);
+    if (u.protocol !== 'https:' || u.port || u.username || u.password) return '';
+    var path = u.pathname;
+    if (u.hostname === 'disclosures-clerk.house.gov' && /^\/public_disc\/ptr-pdfs\/\d{4}\/\d+\.pdf$/i.test(path)) return u.href;
+    if (u.hostname === 'efdsearch.senate.gov' && /^\/search\/view\/(?:ptr|paper)\/[^/]+\/?$/i.test(path)) return u.href;
+    if (['extapps2.oge.gov', 'www.oge.gov', 'oge.gov'].indexOf(u.hostname) !== -1 && /\.pdf$/i.test(path)) return u.href;
+  } catch { /* Not an absolute URL. */ }
+  return '';
+}
+function archivedTradeFilingUrl(docId, value) {
+  if (!docId || !value) return '';
+  var path = '/api/documents/' + encodeURIComponent(docId) + '/pdf';
+  try {
+    var u = new URL(value, window.location.origin);
+    return u.href === window.location.origin + path ? path : '';
+  } catch { return ''; }
+}
+function tradeFilingLinksHtml(row, filing) {
+  var original = officialTradeFilingUrl(filing && filing.sourceUrl) || officialTradeFilingUrl(row.sourceUrl);
+  var archived = archivedTradeFilingUrl(row.docId, filing && filing.pdfUrl) || archivedTradeFilingUrl(row.docId, row.pdfUrl);
+  return (original ? '<div><a class="source-link" href="' + esc(original) + '" target="_blank" rel="noopener noreferrer">View source filing</a></div>' : '') +
+    (archived ? '<div><a class="source-link" href="' + esc(archived) + '" target="_blank" rel="noopener noreferrer">Archived filing (Premium)</a></div>' : '');
+}
+function loadTradeFilingLinks(row) {
+  var target = el('tradeSource');
+  if (!target) return;
+  var initial = tradeFilingLinksHtml(row, null);
+  target.innerHTML = initial;
+  if (!row.docId) return;
+  fetch('/api/filings/' + encodeURIComponent(row.docId))
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      if (!d || !d.filing || el('tradeSource') !== target) return;
+      var html = tradeFilingLinksHtml(row, d.filing);
+      if (html !== initial) target.innerHTML = html;
+    })
+    .catch(function () {});
 }
 /* Rebuild a document link from its docId (H-YYYY-NNNN, S-NNNN, or numeric PTR ID) */
 function reconstructFilingUrl(docId) {
@@ -9411,14 +9439,6 @@ function reconstructFilingUrl(docId) {
   }
   return '';
 }
-function fallbackDocPortalUrl(row) {
-  var ch = String((row && (row.chamber || row.memberType)) || '').toLowerCase();
-  if (ch.indexOf('senate') !== -1) {
-    return 'https://efdsearch.senate.gov/search/';
-  }
-  return 'https://disclosures-clerk.house.gov/FinancialDisclosure';
-}
-
 /* ============================ ACCOUNT (auth + billing) ============================ */
 var ME = {
   user: null,

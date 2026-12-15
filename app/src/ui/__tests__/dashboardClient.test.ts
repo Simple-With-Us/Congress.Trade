@@ -61,6 +61,9 @@ type Client = {
   classifyIngestFailure: (error: string | null) => string;
   reviewAgoText: (ageMs: number | null) => string;
   txToRow: (tx: Partial<Transaction>) => Record<string, unknown>;
+  tradeFilingLinksHtml: (row: Record<string, string>, filing?: Record<string, string>) => string;
+  openAsset: (ticker: string) => void;
+  openMember: (filerId: string) => void;
 };
 
 let dom: JSDOM;
@@ -181,6 +184,84 @@ describe('dashboard client boots as a classic script (CT-1500)', () => {
   it('defines stampWindowChips, which replaced the never-defined updateTrWindowLabels', () => {
     expect(typeof win['stampWindowChips']).toBe('function');
     expect(win['updateTrWindowLabels']).toBeUndefined();
+  });
+});
+
+describe('public trade filing links', () => {
+  const docId = 'H-2026-20036848';
+  const sourceUrl = 'https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/2026/20036848.pdf';
+  const pdfUrl = `/api/documents/${docId}/pdf`;
+
+  function links(html: string) {
+    const root = win.document.createElement('div');
+    root.innerHTML = html;
+    return [...root.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')]);
+  }
+
+  it('keeps the free official original first and the archive separate', () => {
+    const row = client.txToRow({ docId, sourceUrl, pdfUrl }) as Record<string, string>;
+    expect(links(client.tradeFilingLinksHtml(row))).toEqual([
+      ['View source filing', sourceUrl],
+      ['Archived filing (Premium)', pdfUrl],
+    ]);
+    expect(links(client.tradeFilingLinksHtml({ docId }, { sourceUrl, pdfUrl }))).toEqual([
+      ['View source filing', sourceUrl],
+      ['Archived filing (Premium)', pdfUrl],
+    ]);
+  });
+
+  it.each([
+    '',
+    'https://disclosures-clerk.house.gov/FinancialDisclosure',
+    'https://efdsearch.senate.gov/search/',
+    'https://example.com/report.pdf',
+  ])('offers only the separately labeled archive when the original is absent or not official (%s)', (url) => {
+    expect(links(client.tradeFilingLinksHtml({ docId }, { sourceUrl: url, pdfUrl }))).toEqual([
+      ['Archived filing (Premium)', pdfUrl],
+    ]);
+  });
+
+  it('supports an original without an archive and never invents either link', () => {
+    expect(links(client.tradeFilingLinksHtml({ docId, sourceUrl }))).toEqual([['View source filing', sourceUrl]]);
+    expect(client.tradeFilingLinksHtml({ docId })).toBe('');
+    expect(client.tradeFilingLinksHtml({ docId, pdfUrl: '/api/documents/H-2026-2/pdf' })).toBe('');
+  });
+
+  it.each(['asset', 'member'] as const)('preserves both source and archive access in %s mini rows', async (drawer) => {
+    const filerId = 'M001204';
+    const ticker = 'NVDA';
+    const common = { docId, pdfUrl, ticker, filerId, txType: 'S', fullName: 'Daniel Meuser' };
+    const recentTrades = [{ ...common, id: 'with-original', sourceUrl }, { ...common, id: 'archive-only' }];
+    const analyticsPath = drawer === 'asset' ? `/ticker/${ticker}?` : `/member/${filerId}?`;
+    const request = vi.spyOn(win, 'fetch').mockImplementation(async (input) => {
+      const body = String(input).includes(analyticsPath)
+        ? { ticker, profile: { fullName: 'Daniel Meuser', chamber: 'house' }, recentTrades }
+        : {};
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    });
+    try {
+      if (drawer === 'asset') client.openAsset(ticker);
+      else client.openMember(filerId);
+      await vi.waitFor(() => {
+        const rows = [...win.document.querySelectorAll('#detailDrawerBody tr[data-txid]')];
+        expect(rows.map((row) => [...row.querySelectorAll('.mini-source-link')].map((a) => [
+          a.textContent, a.getAttribute('href'),
+        ]))).toEqual([
+          [['Source', sourceUrl], ['Archive (Premium)', pdfUrl]],
+          [['Archive (Premium)', pdfUrl]],
+        ]);
+      });
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  it.each([
+    'https://efdsearch.senate.gov/search/view/ptr/00000000-0000-4000-8000-000000000001/',
+    'https://efdsearch.senate.gov/search/view/paper/1234/',
+    'https://extapps2.oge.gov/201/Presiden.nsf/view/id/$FILE/sample.pdf',
+  ])('links directly to a supported government report (%s)', (url) => {
+    expect(links(client.tradeFilingLinksHtml({ sourceUrl: url }))).toEqual([['View source filing', url]]);
   });
 });
 
