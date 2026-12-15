@@ -28,7 +28,11 @@ function toIsoDate(value: string): string {
  * Completeness contract: if any in-scope year's index fetch fails, the
  * remaining years still reconcile, but this function then THROWS — the run
  * is incomplete, and the caller (the daily filer lane's stamp-on-success
- * receipt) must not record it as done.
+ * receipt) must not record it as done. The same applies to missed-filing
+ * recovery: a recovery that comes back 'deferred' from insertFilingIfNew
+ * (write-governor cap, nothing written) or throws is NOT a durable enqueue,
+ * so it is accounted separately and also leaves the run incomplete —
+ * compare completion is not queue completion.
  */
 export async function runHouseReconciler(env: Env, now: Date): Promise<void> {
   const year = Number(
@@ -43,7 +47,12 @@ export async function runHouseReconciler(env: Env, now: Date): Promise<void> {
   const incomplete: string[] = [];
   for (const y of years) {
     try {
-      await reconcileHouseYear(env, now, y);
+      const outcome = await reconcileHouseYear(env, now, y);
+      if (outcome.recoveryDeferred.length > 0 || outcome.recoveryFailed.length > 0) {
+        incomplete.push(
+          `${y} recovery outstanding (deferred: ${outcome.recoveryDeferred.length}, failed: ${outcome.recoveryFailed.length})`,
+        );
+      }
     } catch (err) {
       incomplete.push(`${y} (${(err as Error).message})`);
       console.warn(`house reconciler: ${y} could not be reconciled, year skipped:`, (err as Error).message);
@@ -56,8 +65,14 @@ export async function runHouseReconciler(env: Env, now: Date): Promise<void> {
 
 /** Diff one year's DB rows against that year's fetched bulk index. Throws
  *  when the index fetch (or the DB read) fails — the caller treats a throw
- *  as "this year was not reconciled", never as "this year is clean". */
-async function reconcileHouseYear(env: Env, now: Date, year: number): Promise<void> {
+ *  as "this year was not reconciled", never as "this year is clean".
+ *  Returns the missed-filing recoveries that did NOT durably enqueue
+ *  (deferred / failed), which the caller folds into the run's receipt. */
+async function reconcileHouseYear(
+  env: Env,
+  now: Date,
+  year: number,
+): Promise<{ recoveryDeferred: string[]; recoveryFailed: string[] }> {
   const bulkFilings = (await fetchHouseIndex(year, {
     relayUrl: env.HOUSE_RELAY_URL || env.INGEST_RELAY_URL,
   })).filter((f) => f.isPtr);
@@ -92,13 +107,19 @@ async function reconcileHouseYear(env: Env, now: Date, year: number): Promise<vo
     }
   }
 
-  // Check for missed filings (including un-ingested phantoms stuck in not_found)
+  // Check for missed filings (including un-ingested phantoms stuck in not_found).
+  // Recovery outcomes are accounted distinctly: 'inserted' (and 'duplicate',
+  // where the row is already durable) is a durable enqueue; 'deferred' means
+  // insertFilingIfNew returned before any write (D1 write-governor cap) and
+  // a throw means the write failed — neither may be counted as recovered.
+  const recoveryDeferred: string[] = [];
+  const recoveryFailed: string[] = [];
   for (const bulkFiling of bulkFilings) {
     const existing = dbByDocId.get(bulkFiling.pipelineDocId);
     if (!existing || existing.ingest_status === 'not_found') {
       missed.push(bulkFiling.pipelineDocId);
       try {
-        await insertFilingIfNew(env, {
+        const result = await insertFilingIfNew(env, {
           docId: bulkFiling.pipelineDocId,
           chamber: 'house',
           filerId: null,
@@ -107,19 +128,23 @@ async function reconcileHouseYear(env: Env, now: Date, year: number): Promise<vo
           sourceUrl: bulkFiling.sourceUrl,
           docKind: 'text_pdf',
         }, now.toISOString());
+        if (result === 'deferred') recoveryDeferred.push(bulkFiling.pipelineDocId);
       } catch (err) {
+        recoveryFailed.push(bulkFiling.pipelineDocId);
         console.warn('houseReconciler: auto-recovery insert failed for', bulkFiling.pipelineDocId, err);
       }
     }
   }
 
   if (orphaned.length === 0 && mutated.length === 0 && missed.length === 0) {
-    return;
+    return { recoveryDeferred, recoveryFailed };
   }
 
   // There are discrepancies! Log to dead_letter_events and notify admin.
   const issues: string[] = [];
   if (missed.length > 0) issues.push(`Missed: ${missed.length} filings (${missed.slice(0, 5).join(', ')}${missed.length > 5 ? ', ...' : ''})`);
+  if (recoveryDeferred.length > 0) issues.push(`Recovery deferred (not enqueued): ${recoveryDeferred.length} filings (${recoveryDeferred.slice(0, 5).join(', ')}${recoveryDeferred.length > 5 ? ', ...' : ''})`);
+  if (recoveryFailed.length > 0) issues.push(`Recovery failed (not enqueued): ${recoveryFailed.length} filings (${recoveryFailed.slice(0, 5).join(', ')}${recoveryFailed.length > 5 ? ', ...' : ''})`);
   if (orphaned.length > 0) issues.push(`Orphaned: ${orphaned.length} filings (${orphaned.slice(0, 5).join(', ')}${orphaned.length > 5 ? ', ...' : ''})`);
   if (mutated.length > 0) issues.push(`Mutated: ${mutated.length} filings (${mutated.slice(0, 5).join(', ')}${mutated.length > 5 ? ', ...' : ''})`);
 
@@ -147,4 +172,6 @@ async function reconcileHouseYear(env: Env, now: Date, year: number): Promise<vo
   } catch (e) {
     console.warn('houseReconciler: alert failed:', (e as Error).message);
   }
+
+  return { recoveryDeferred, recoveryFailed };
 }
