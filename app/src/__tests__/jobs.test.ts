@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   createUsageTelemetryClient: vi.fn(),
   isD1RowBudgetExceeded: vi.fn(),
   dbRun: vi.fn(),
+  runHouseReconciler: vi.fn(),
 }));
 
 vi.mock('../secrets/infisical', async (importOriginal) => {
@@ -69,6 +70,9 @@ vi.mock('../../vendor/congress-trading-shared/dist/index.mjs', () => ({
 }));
 vi.mock('../shared/d1Budget', () => ({
   isD1RowBudgetExceeded: mocks.isD1RowBudgetExceeded,
+}));
+vi.mock('../ingestion/houseReconciler', () => ({
+  runHouseReconciler: mocks.runHouseReconciler,
 }));
 // Only `run` is stubbed (retention sweep DELETEs); everything else stays real
 // so transitive importers of shared/db keep their actual helpers.
@@ -137,6 +141,7 @@ describe('maybeRunDailyJobs secret resolution', () => {
     mocks.runIdentitySync.mockResolvedValue({ filersScanned: 0, bioguideResolved: 0, displayNamesSet: 0, fieldsBackfilled: 0, cleaned: 0, unresolved: 0, dryRun: false });
     mocks.backfillCurrentPricesFromEod.mockResolvedValue({ currentPriceFilled: 0, latestDateFilled: 0 });
     mocks.dbRun.mockResolvedValue({ meta: { changes: 0 } });
+    mocks.runHouseReconciler.mockResolvedValue(undefined);
   });
 
   it('runs the retention sweep as part of the daily pass, one bounded DELETE per table', async () => {
@@ -413,6 +418,7 @@ describe('staggered daily lanes', () => {
     mocks.runIdentitySync.mockResolvedValue({ filersScanned: 0, bioguideResolved: 0, displayNamesSet: 0, fieldsBackfilled: 0, cleaned: 0, unresolved: 0, dryRun: false });
     mocks.backfillCurrentPricesFromEod.mockResolvedValue({ currentPriceFilled: 0, latestDateFilled: 0 });
     mocks.dbRun.mockResolvedValue({ meta: { changes: 0 } });
+    mocks.runHouseReconciler.mockResolvedValue(undefined);
   });
 
   it('snapshot lane still runs when only the market-data lane is stamped', async () => {
@@ -443,6 +449,19 @@ describe('staggered daily lanes', () => {
     const commOrder = mocks.runCommitteeSync.mock.invocationCallOrder[0];
     expect(idOrder).toBeLessThan(photoOrder);
     expect(photoOrder).toBeLessThan(commOrder);
+  });
+
+  it('filer lane does NOT stamp when the house reconciler fails — the receipt stays incomplete (CT-1562)', async () => {
+    mocks.runHouseReconciler.mockRejectedValue(new Error('house reconciler incomplete — not reconciled: 2026 (HTTP 500)'));
+    const env = laneEnv();
+    expect(await maybeRunDailyFilerJobs(env, DAY)).toBe('error');
+    // No day stamp was taken, so the next tick retries the lane instead of
+    // no-oping as 'stamped'; once the reconciler completes, the lane runs
+    // and only then stamps.
+    mocks.runHouseReconciler.mockResolvedValue(undefined);
+    expect(await maybeRunDailyFilerJobs(env, DAY)).toBe('ran');
+    expect(await maybeRunDailyFilerJobs(env, DAY)).toBe('stamped');
+    expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(2);
   });
 
   it('retention lane runs both retention sweeps', async () => {
