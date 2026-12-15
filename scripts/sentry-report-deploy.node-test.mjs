@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { CONFIG, readIdentity, observeProduction, reportDeploy, isCoolifyDeployRelevant } from './sentry-report-deploy.mjs';
+import { CONFIG, readIdentity, observeProduction, reportDeploy, isCoolifyDeployRelevant, lookupDeployAttribution } from './sentry-report-deploy.mjs';
 const old = '1'.repeat(40), expected = '2'.repeat(40), newer = '3'.repeat(40), foreign = '4'.repeat(40);
 const healthy = (revision) => ({ ok: true, status: 'live', environment: 'production', revision, build: { sha: revision }, checks: { release: { sha: revision } } });
 const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
@@ -103,4 +103,24 @@ test('records a Sentry deploy when the SHA changes app/ or services/', () => {
 });
 test('deploy relevance fails closed when git cannot list files', () => {
   assert.throws(() => isCoolifyDeployRelevant(expected, { spawn: () => ({ status: 128 }) }), /file list/);
+});
+test('deploy attribution derives seat and PR number from the merged PR head branch', async () => {
+  const fetchImpl = async (url, init) => {
+    assert.ok(url.endsWith(`/repos/${CONFIG.repository}/commits/${newer}/pulls`));
+    assert.equal(init.headers.Authorization, 'Bearer gh-test');
+    return json([{ number: 7, merged_at: null, base: { ref: 'main' }, head: { ref: 'feature/side' } }, { number: 42, merged_at: '2026-10-06T08:00:00Z', base: { ref: 'main' }, head: { ref: 'Muse-assist/ct-2333' } }]);
+  };
+  assert.deepEqual(await lookupDeployAttribution({ revision: newer, token: 'gh-test', fetchImpl }), { seat: 'Muse-assist', number: 42 });
+});
+test('deploy attribution is best-effort: any lookup failure returns null', async () => {
+  assert.equal(await lookupDeployAttribution({ revision: newer, token: '', fetchImpl: async () => json([]) }), null);
+  assert.equal(await lookupDeployAttribution({ revision: newer, token: 'gh-test', fetchImpl: async () => json([], 403) }), null);
+  assert.equal(await lookupDeployAttribution({ revision: newer, token: 'gh-test', fetchImpl: async () => json([]) }), null);
+  assert.equal(await lookupDeployAttribution({ revision: newer, token: 'gh-test', fetchImpl: async () => { throw new Error('network'); } }), null);
+});
+test('reportDeploy names the deploy with seat and PR when attribution is supplied', async () => {
+  const s = service();
+  await report(s.fetchImpl, { attribution: { seat: 'Muse-assist', number: 42 } });
+  const post = s.calls.find((c) => c.method === 'POST' && c.url.endsWith('/deploys/'));
+  assert.equal(post.body.name, 'production seat:Muse-assist pr:#42');
 });
