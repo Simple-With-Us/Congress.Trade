@@ -2,7 +2,7 @@ import type { Env } from '../shared/types.ts';
 import { fetchHouseIndex } from './houseSource.ts';
 import { run, all } from '../shared/db.ts';
 import { notifyAdmin } from '../alerts/notify.ts';
-import { insertFilingIfNew } from './watcher.ts';
+import { housePriorYearOverlapDays, inHousePriorYearWindow, insertFilingIfNew } from './watcher.ts';
 
 /** House XML FilingDate is M/D/YYYY; filings.filed_date is ISO YYYY-MM-DD.
  *  Normalize both to ISO before comparing or every row reads as mutated. */
@@ -12,11 +12,52 @@ function toIsoDate(value: string): string {
   return value.slice(0, 10);
 }
 
+/**
+ * Reconcile every House index year in scope for `now`, each year
+ * INDEPENDENTLY: a year's diff runs only against an index that was actually
+ * fetched, and a year whose index cannot be fetched draws NO conclusions
+ * (never orphan/missed reports against an unavailable index).
+ *
+ * Years in scope: the current ET year, plus — during the January prior-year
+ * overlap window — the prior year. The watcher already sweeps both indexes
+ * in that window for discovery (same tunable, same predicate, shared via
+ * watcher.ts so the two paths cannot drift), but reconciliation used to diff
+ * only the current year: a December filing surfacing late in the prior
+ * year's index was discovered yet never reconciled (CT-1562).
+ *
+ * Completeness contract: if any in-scope year's index fetch fails, the
+ * remaining years still reconcile, but this function then THROWS — the run
+ * is incomplete, and the caller (the daily filer lane's stamp-on-success
+ * receipt) must not record it as done.
+ */
 export async function runHouseReconciler(env: Env, now: Date): Promise<void> {
   const year = Number(
     new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric' }).format(now),
   );
-  
+
+  const years = [year];
+  if (inHousePriorYearWindow(now, await housePriorYearOverlapDays(env))) {
+    years.push(year - 1);
+  }
+
+  const incomplete: string[] = [];
+  for (const y of years) {
+    try {
+      await reconcileHouseYear(env, now, y);
+    } catch (err) {
+      incomplete.push(`${y} (${(err as Error).message})`);
+      console.warn(`house reconciler: ${y} could not be reconciled, year skipped:`, (err as Error).message);
+    }
+  }
+  if (incomplete.length > 0) {
+    throw new Error(`house reconciler incomplete — not reconciled: ${incomplete.join('; ')}`);
+  }
+}
+
+/** Diff one year's DB rows against that year's fetched bulk index. Throws
+ *  when the index fetch (or the DB read) fails — the caller treats a throw
+ *  as "this year was not reconciled", never as "this year is clean". */
+async function reconcileHouseYear(env: Env, now: Date, year: number): Promise<void> {
   const bulkFilings = (await fetchHouseIndex(year, {
     relayUrl: env.HOUSE_RELAY_URL || env.INGEST_RELAY_URL,
   })).filter((f) => f.isPtr);
