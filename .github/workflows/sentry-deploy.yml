@@ -24,6 +24,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 # Serialize every reporter for this environment, including runs for newer SHAs.
 # A dispatch from any branch other than main can't record, so it stays off the
@@ -68,6 +69,7 @@ jobs:
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           EXPECTED_SHA: ${{ github.event_name == 'workflow_dispatch' && (inputs.expected_sha || github.sha) || github.event.workflow_run.head_sha }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/sentry-report-deploy.mjs
       # The steps below read and upload files, so they run against the released
       # revision rather than the main HEAD this job checked out.  SENTRY_RELEASE
