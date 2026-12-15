@@ -605,10 +605,7 @@ ${speedProofSectionHtml('trends')}
         <select id="peopleChamber" onchange="filterPeopleDirectory()" aria-label="Branch filter">
           <option value="">All Branches</option>
           <option value="house">House</option>
-          <option value="senate">Senate</option>
-          <option value="executive">Executive</option>
-        </select>
-        <button class="btn ghost sm" onclick="refreshDirectory()">Refresh</button>
+          <option value="senate">Senate</opt   <button class="btn ghost sm" onclick="refreshDirectory()">Refresh</button>
       </div>
       <div class="table-wrap people-table-wrap" id="peopleTableWrap"><table id="peopleTable" class="people-table">
         <thead><tr id="peopleHead">
