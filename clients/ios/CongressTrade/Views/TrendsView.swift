@@ -55,6 +55,12 @@ struct TrendsView: View {
 
                         summaryStrip
 
+                        if let asOfText = Self.trendsAsOfText(store.analyticsSummary?.asOf) {
+                            Text(asOfText)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
                         if horizontalSizeClass == .regular {
                             LazyVGrid(columns: [GridItem(.flexible(), spacing: 16, alignment: .top), GridItem(.flexible(), spacing: 16, alignment: .top)], spacing: 16) {
                                 if !store.tickerLeaderboard.isEmpty {
@@ -131,21 +137,13 @@ struct TrendsView: View {
 
                         if let summary = store.latencySummary,
                            LatencyScorecardCopy.isPubliclyVisible(summary) {
-                            Button {
-                                tabRouter.selection = .delivery
-                            } label: {
-                                HStack {
-                                    Text("Filing latency comparison")
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.tertiary)
-                                }
+                            // Rendered inline: the scorecard is a Trends
+                            // differentiator, and the old cross-tab link
+                            // dropped users at the top of the Delivery tab,
+                            // far above where the card lived there.
+                            LatencyComparisonView(summary: summary)
                                 .padding(12)
                                 .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint("Opens the Delivery tab")
                         }
                     }
 
@@ -216,6 +214,19 @@ struct TrendsView: View {
                     .iPadFullWidthSheet()
             }
         }
+    }
+
+    /// "Updated h:mm a" stamp from the analytics payload's own asOf, so the
+    /// freshness claim is the server's number, not the device's fetch time.
+    private static func trendsAsOfText(_ asOf: String?) -> String? {
+        guard let asOf else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = fractional.date(from: asOf) ?? ISO8601DateFormatter().date(from: asOf) else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return "Updated \(formatter.string(from: date))"
     }
 
     private static func isBenignCancellationNotice(_ message: String) -> Bool {
