@@ -15,12 +15,17 @@ import { buildClientRouter } from './client/routes.ts';
 import { buildExportRouter } from './export/routes.ts';
 import { buildUiRouter } from './ui/routes.ts';
 import { buildDetectionRouter } from './ingestion/detectionRoutes.ts';
+import { csrfOriginMiddleware } from './security/csrf.ts';
 
 /**
  * Mount the app routers defensively: a build failure is logged and does not take
  * down the worker or the /health route.
  */
 export function mountApiRouters(root: Hono<{ Bindings: Env }>): void {
+  // CT-1750: CSRF origin guard for cookie-authenticated mutations.  Mounted
+  // here, ahead of every feature router, so both production entries
+  // (index.ts and the Deno entry, via buildProductionApp) get it.
+  root.use('*', csrfOriginMiddleware);
   try {
     root.route('/api', buildRestRouter());
   } catch (err) {

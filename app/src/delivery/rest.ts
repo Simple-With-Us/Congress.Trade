@@ -1706,10 +1706,16 @@ export async function serveDocumentPdf(c: Context<{ Bindings: Env }>) {
   const headers: Record<string, string> = {
     'content-type': contentType,
     'content-disposition': 'inline',
-    'cache-control': 'public, max-age=86400, immutable',
+    'cache-control': 'private, max-age=86400',
     'x-content-type-options': 'nosniff',
     'x-congress-trade-source': 'stored-raw',
   };
+  // Every non-PDF stored type gets the sandbox CSP, not just HTML: the
+  // bytes are third-party authored, and anything that is not a PDF must
+  // never render active content in our origin.
+  if (!contentType.toLowerCase().includes('pdf')) {
+    headers['content-security-policy'] = 'sandbox';
+  }
   // Stored senate filings are text/html authored by a third party (eFD).
   // Serving them inline from our origin must never execute their markup in
   // our origin context: CSP sandbox (no allow-scripts, no allow-same-origin)
