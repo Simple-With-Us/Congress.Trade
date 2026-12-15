@@ -107,6 +107,9 @@ function fakeEnv(): Env {
       async put(key: string, value: string) {
         kv.set(key, value);
       },
+      async delete(key: string) {
+        kv.delete(key);
+      },
     },
   } as unknown as Env;
 }
@@ -166,6 +169,36 @@ describe('maybeRunDailyJobs secret resolution', () => {
       new Date(Date.parse('2026-07-10T00:00:00Z') - 30 * 86_400_000).toISOString(),
       RETENTION_DELETE_BATCH,
     ]);
+  });
+
+  it('legacy pass retries the filer reconciler the same day after a failure (CT-1562)', async () => {
+    // Jet's fixture on the legacy route: the 05:37 UTC pass hits a Clerk
+    // (reconciler) failure. The combined DAILY_KEY stamp is claim-before-run,
+    // so without a release the reconciler would never retry that day. The
+    // pass must release the stamp on a lane 'error', and the 06:37 retry
+    // must run only the outstanding reconciler — completed lanes and filer
+    // stages keep their own receipts and do not re-run.
+    const env = fakeEnv();
+    const t1 = new Date('2027-01-01T05:37:00.000Z');
+    const t2 = new Date('2027-01-01T06:37:00.000Z');
+    mocks.runHouseReconciler
+      .mockRejectedValueOnce(new Error('house reconciler incomplete — not reconciled: 2026 (HTTP 500)'))
+      .mockResolvedValue(undefined);
+
+    await maybeRunDailyJobs(env, t1);
+    expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(1);
+    expect(mocks.runIdentitySync).toHaveBeenCalledTimes(1);
+    expect(mocks.runBulkSnapshot).toHaveBeenCalledTimes(1);
+
+    await maybeRunDailyJobs(env, t2);
+    expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(2);
+    expect(mocks.runIdentitySync).toHaveBeenCalledTimes(1);
+    expect(mocks.runBulkSnapshot).toHaveBeenCalledTimes(1);
+
+    // After a fully successful pass the combined stamp holds again.
+    await maybeRunDailyJobs(env, t2);
+    expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(2);
+    expect(mocks.runIdentitySync).toHaveBeenCalledTimes(1);
   });
 
   it('caps retention batches per table when the backlog never drains', async () => {
@@ -394,6 +427,9 @@ describe('staggered daily lanes', () => {
         async put(key: string, value: string) {
           kv.set(key, value);
         },
+        async delete(key: string) {
+          kv.delete(key);
+        },
       },
     } as unknown as Env;
   }
@@ -462,6 +498,38 @@ describe('staggered daily lanes', () => {
     expect(await maybeRunDailyFilerJobs(env, DAY)).toBe('ran');
     expect(await maybeRunDailyFilerJobs(env, DAY)).toBe('stamped');
     expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(2);
+  });
+
+  it('filer lane retry after a reconciler failure runs ONLY the reconciler — completed stages stay complete (CT-1562)', async () => {
+    // Jet's fixture: Jan 1, the 05:37 UTC filer tick hits a Clerk
+    // (reconciler) failure; the 06:37 UTC tick must retry the reconciler
+    // WITHOUT re-running identity/photos/committees, and without the
+    // ticker backfill processing a second page. The first run's ticker
+    // scan processes a full 5,000-row page and saves its cursor — a
+    // whole-lane retry would burn a second page starting at that cursor.
+    const t1 = new Date('2027-01-01T05:37:00.000Z');
+    const t2 = new Date('2027-01-01T06:37:00.000Z');
+    mocks.runTickerBackfill.mockResolvedValue({ scanned: 5000, resolved: 3, lastId: 'row-5000' });
+    mocks.runHouseReconciler
+      .mockRejectedValueOnce(new Error('house reconciler incomplete — not reconciled: 2026 (HTTP 500)'))
+      .mockResolvedValue(undefined);
+    const env = laneEnv();
+
+    expect(await maybeRunDailyFilerJobs(env, t1)).toBe('error');
+    expect(mocks.runIdentitySync).toHaveBeenCalledTimes(1);
+    expect(mocks.runPhotoEnrichment).toHaveBeenCalledTimes(1);
+    expect(mocks.runCommitteeSync).toHaveBeenCalledTimes(1);
+    expect(mocks.runTickerBackfill).toHaveBeenCalledTimes(1);
+    expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(1);
+
+    expect(await maybeRunDailyFilerJobs(env, t2)).toBe('ran');
+    expect(mocks.runIdentitySync).toHaveBeenCalledTimes(1);
+    expect(mocks.runPhotoEnrichment).toHaveBeenCalledTimes(1);
+    expect(mocks.runCommitteeSync).toHaveBeenCalledTimes(1);
+    expect(mocks.runTickerBackfill).toHaveBeenCalledTimes(1);
+    expect(mocks.runHouseReconciler).toHaveBeenCalledTimes(2);
+
+    expect(await maybeRunDailyFilerJobs(env, t2)).toBe('stamped');
   });
 
   it('retention lane runs both retention sweeps', async () => {
