@@ -91,7 +91,7 @@ describe('runHouseReconciler — New Year overlap (CT-1562)', () => {
     vi.clearAllMocks();
     mocks.dbRun.mockResolvedValue({ meta: { changes: 1 } });
     mocks.notifyAdmin.mockResolvedValue(undefined);
-    mocks.insertFilingIfNew.mockResolvedValue(undefined);
+    mocks.insertFilingIfNew.mockResolvedValue('inserted');
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
   });
@@ -147,6 +147,46 @@ describe('runHouseReconciler — New Year overlap (CT-1562)', () => {
       expect.objectContaining({ docId: 'H-2026-30000001', chamber: 'house' }),
       NEW_YEAR_NOW.toISOString(),
     );
+  });
+
+  it('a deferred recovery is not a durable enqueue: reported distinctly, run stays incomplete', async () => {
+    const env = fakeEnv();
+    // The Dec filing is in the 2026 index but NOT in the DB, and the
+    // recovery insert comes back 'deferred' (write-governor cap — nothing
+    // was written), so the filing is still outstanding.
+    dbByYear({ '2026': [], '2027': [] });
+    mocks.fetchHouseIndex.mockImplementation(async (year: number) =>
+      year === 2026 ? [DEC_BULK] : ([] as BulkEntry[]),
+    );
+    mocks.insertFilingIfNew.mockResolvedValue('deferred');
+
+    await expect(runHouseReconciler(env, NEW_YEAR_NOW)).rejects.toThrow(/incomplete.*recovery outstanding/);
+
+    // The discrepancy receipt distinguishes the deferred recovery from a
+    // durable enqueue instead of folding it into "missed, handled".
+    const report = mocks.dbRun.mock.calls
+      .map((c) => (c[2] as unknown[])[5])
+      .join('\n');
+    expect(report).toContain('Missed: 1 filings');
+    expect(report).toContain('Recovery deferred (not enqueued): 1 filings');
+    expect(mocks.notifyAdmin).toHaveBeenCalled();
+  });
+
+  it('a failed recovery insert is not a durable enqueue: reported distinctly, run stays incomplete', async () => {
+    const env = fakeEnv();
+    dbByYear({ '2026': [], '2027': [] });
+    mocks.fetchHouseIndex.mockImplementation(async (year: number) =>
+      year === 2026 ? [DEC_BULK] : ([] as BulkEntry[]),
+    );
+    mocks.insertFilingIfNew.mockRejectedValue(new Error('D1 write failed'));
+
+    await expect(runHouseReconciler(env, NEW_YEAR_NOW)).rejects.toThrow(/incomplete.*recovery outstanding/);
+
+    const report = mocks.dbRun.mock.calls
+      .map((c) => (c[2] as unknown[])[5])
+      .join('\n');
+    expect(report).toContain('Missed: 1 filings');
+    expect(report).toContain('Recovery failed (not enqueued): 1 filings');
   });
 
   it('outside the overlap window only the current ET year is reconciled', async () => {
