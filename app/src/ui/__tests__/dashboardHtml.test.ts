@@ -5419,7 +5419,7 @@ describe('MONET web punch list 2 (LANE W2 — drawers + delivery)', () => {
     // Per TRANSACTION, not per filing: delivery/webhook.ts sends one POST per
     // tx with its own X-Tx-Id, so "the full filing JSON" told integrators the
     // wrong granularity and invited dedupe on the shared docId.
-    expect(grid).toContain('We POST one signed JSON request per transaction to your URL the instant it lands, retrying automatically on failure.');
+    expect(grid).toContain('We POST one signed JSON request per transaction to your URL within about a minute after it lands, retrying automatically on failure.');
     expect(grid).toContain('each with its own <code>X-Tx-Id</code>');
     expect(grid).not.toContain('We POST the full filing JSON');
     expect(grid).toContain('One open HTTPS connection streams each new transaction as an event &mdash; a few lines of <code>EventSource</code>, no polling.');
