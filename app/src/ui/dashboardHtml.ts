@@ -559,7 +559,7 @@ export const DASHBOARD_HTML = /* html */ `<!DOCTYPE html>
     <!-- Disclosure timeliness -->
     <details class="section trends-fold" open>
       <summary class="tf-h">Disclosure Timeliness<span class="fold-cue" aria-hidden="true"></span></summary>
-      <p class="sub">Days from the trade to the filing.&#160; The STOCK Act sets a 45-day deadline.</p>
+      <p class="sub">Days from the trade to the filing.&#160; The STOCK Act (Stop Trading on Congressional Knowledge Act, 2012) sets a 45-day deadline.</p>
       <div class="grid-cards" id="trLagKpis"></div>
       <div class="trend-grid2 timeliness-grid">
         <div class="timeliness-panel">
@@ -685,7 +685,7 @@ ${speedProofSectionHtml('trends')}
       <div class="delivery-grid">
         <div class="delivery-card">
           <h4>&rarr; Signed Webhooks &mdash; we call you</h4>
-          <p>We POST one signed JSON request per transaction to your URL the instant it lands, retrying automatically on failure.&nbsp; A filing that discloses several trades sends several requests, each with its own <code>X-Tx-Id</code>.</p>
+          <p>We POST one signed JSON request per transaction to your URL within about a minute after it lands, retrying automatically on failure.&nbsp; A filing that discloses several trades sends several requests, each with its own <code>X-Tx-Id</code>.</p>
         </div>
         <div class="delivery-card">
           <h4>&#8674; Live Stream (SSE) &mdash; you stay on the line</h4>
@@ -1021,7 +1021,7 @@ ${speedProofSectionHtml('admin')}
   <div class="modal" role="dialog" aria-modal="true" aria-label="Sign In">
     <button class="close" onclick="closeLogin()" aria-label="Close">×</button>
     <h2>Sign In to Congress.Trade</h2>
-    <p class="sub">Sign in to manage your account and use Premium research tools.</p>
+    <p class="sub">Sign in to manage your account, export CSV, and set up Delivery.</p>
     <div class="auth-btn-stack">
       <button class="auth-btn gbtn" id="googleSignInBtn" onclick="loginGoogle()">
         <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.7 2.4 30.2 0 24 0 14.6 0 6.5 5.4 2.5 13.2l7.9 6.1C12.3 13.2 17.6 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.5 3-2.2 5.5-4.7 7.2l7.3 5.7c4.3-3.9 6.8-9.7 6.8-17.4z"/><path fill="#FBBC05" d="M10.4 28.7c-.5-1.5-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.1C.9 16.5 0 20.1 0 24s.9 7.5 2.5 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.3-5.7c-2 1.4-4.6 2.3-8.6 2.3-6.4 0-11.7-3.7-13.6-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
@@ -1049,7 +1049,7 @@ ${speedProofSectionHtml('admin')}
   <div class="modal" role="dialog" aria-modal="true" aria-label="Premium">
     <button class="close" onclick="closePricing()" aria-label="Close">×</button>
     <h2 id="pricingTitle">Premium</h2>
-    <p class="sub" id="pricingSub">The public dashboard stays free. Premium gets you the filing the moment we see it.</p>
+    <p class="sub" id="pricingSub">The public dashboard stays free. Premium gets you the filing within about a minute of when we see it.</p>
     <p class="note" id="pricingProof" style="text-align:center"></p>
     <ul class="feature-list" id="pricingFeatures">
       <li>Full-history CSV export with ticker, member, type, chamber, and date filters</li>
