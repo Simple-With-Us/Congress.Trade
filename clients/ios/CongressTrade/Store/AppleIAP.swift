@@ -155,6 +155,17 @@ extension CongressTradeStore {
     func observeAppleTransactions() async {
         for await result in Transaction.updates {
             guard case .verified(let transaction) = result else { continue }
+            if transaction.revocationDate != nil
+                || (transaction.expirationDate.map { $0 < Date() } ?? false) {
+                // Terminal transaction (revoked/refunded, or already expired):
+                // the server rejects these as not an active subscription, so
+                // redeeming only writes a failed command row, and leaving the
+                // transaction unfinished makes StoreKit redeliver it on every
+                // launch.  Finish it without redeeming; only transactions that
+                // could still succeed stay unfinished for retry.
+                await transaction.finish()
+                continue
+            }
             guard signedIn else {
                 // Not signed in: grant this DEVICE its own access right away
                 // (Guideline 5.1.1(v) — a purchase that is not account-based
