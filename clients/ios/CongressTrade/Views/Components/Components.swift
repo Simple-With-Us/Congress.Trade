@@ -506,7 +506,10 @@ struct FilterChip: View {
                 .frame(minHeight: 44)
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .background(
-                    isSelected ? Color.accentColor : Color(uiColor: .systemGray5),
+                    // Darker than system blue (#007AFF): white caption text on
+                    // system blue is 4.0:1, under WCAG AA's 4.5:1 for 12pt
+                    // text.  #0A5FD1 measures ~5.9:1.
+                    isSelected ? Color(red: 10 / 255, green: 95 / 255, blue: 209 / 255) : Color(uiColor: .systemGray5),
                     in: Capsule()
                 )
                 .contentShape(Capsule())
@@ -587,6 +590,9 @@ struct AssetMark: View {
                 // A cancelled load must not blank a logo a newer task has set.
                 if !Task.isCancelled { logoImage = loaded }
             }
+            // The logo is information (which company), not decoration: name
+            // it for VoiceOver instead of leaving a bare "image".
+            .accessibilityLabel("\(symbol) logo")
         }
     }
 }
