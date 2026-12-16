@@ -18,6 +18,7 @@ import type { Env } from '../shared/types.ts';
 import type { DurableQueueLeaseContext } from '../deno/durableQueue.ts';
 import { get, run } from '../shared/db.ts';
 import { trackedFetch } from '../shared/thirdPartyTelemetry.ts';
+import { logSwallowed } from '../shared/log.ts';
 import { isReviewResolved } from './reviewQueueGuard.ts';
 import {
   alreadyPublishedPredicate,
@@ -159,7 +160,7 @@ export async function bufferFilingBody(
     chunks.push(next.value);
     total += next.value.byteLength;
     if (total > limit) {
-      await reader.cancel('filing exceeds size limit').catch(() => {});
+      await reader.cancel('filing exceeds size limit').catch((e) => { logSwallowed('filing-fetcher', 'reader-cancel-oversize', e); });
       throw new FilingTooLargeError(`filing exceeds ${limit} byte limit`);
     }
   }
@@ -362,7 +363,7 @@ export async function fetchFiling(
           usedRelay = true;
           relayRes = candidate;
         } else {
-          await candidate.body?.cancel().catch(() => {});
+          await candidate.body?.cancel().catch((e) => { logSwallowed('filing-fetcher', 'relay-unreachable-body-cancel', e); });
           console.warn(`fetcher: senate relay unreachable (HTTP ${candidate.status}); falling back to direct eFD`);
         }
       } catch (err) {
@@ -398,7 +399,7 @@ export async function fetchFiling(
       const message = notYetPublished
         ? `fetcher: HEAD source ${sourceUrl} -> HTTP 404 (${NOT_YET_PUBLISHED_MARKER})`
         : `fetcher: HEAD source ${sourceUrl} -> HTTP ${headRes.status}`;
-      await headRes.body?.cancel().catch(() => {});
+      await headRes.body?.cancel().catch((e) => { logSwallowed('filing-fetcher', 'head-error-body-cancel', e); });
       await markError(env, docId, message, lease);
       if (shouldRetryFetchStatus(headRes.status, row.first_seen_at, new Date())) {
         throw new IngestRetryError(
@@ -421,7 +422,7 @@ export async function fetchFiling(
       const message = notYetPublished
         ? `fetcher: source ${sourceUrl} -> HTTP 404 (${NOT_YET_PUBLISHED_MARKER})`
         : `fetcher: source ${sourceUrl} -> HTTP ${res.status}`;
-      await res.body?.cancel().catch(() => {});
+      await res.body?.cancel().catch((e) => { logSwallowed('filing-fetcher', 'error-response-body-cancel', e); });
       await markError(env, docId, message, lease);
       if (shouldRetryFetchStatus(res.status, row.first_seen_at, new Date())) {
         throw new IngestRetryError(
@@ -435,7 +436,7 @@ export async function fetchFiling(
     let contentType = res.headers.get('content-type') ?? '';
     const contentLength = Number(res.headers.get('content-length'));
     if (Number.isFinite(contentLength) && contentLength > MAX_RAW_FILING_BYTES) {
-      await res.body?.cancel().catch(() => {});
+      await res.body?.cancel().catch((e) => { logSwallowed('filing-fetcher', 'oversize-body-cancel', e); });
       throw new FilingTooLargeError(`filing exceeds ${MAX_RAW_FILING_BYTES} byte limit`);
     }
     if (!res.body) throw new Error('source response body is missing');
@@ -485,7 +486,7 @@ export async function fetchFiling(
         }, { service: 'filing-ingestion', operation: 'fetch-filing-document', dynamicTarget: 'filing-source' }, effectiveFetch);
       }
       if (!retry.ok || !retry.body) {
-        await retry.body?.cancel().catch(() => {});
+        await retry.body?.cancel().catch((e) => { logSwallowed('filing-fetcher', 'agreement-wall-retry-body-cancel', e); });
         const message = `fetcher: senate agreement wall for ${sourceUrl}; refetch -> HTTP ${retry.status}`;
         await markError(env, docId, message, lease);
         throw new IngestRetryError(message, ingestBackoffSeconds(queueAttempt));
@@ -494,7 +495,7 @@ export async function fetchFiling(
       if (isSenateAgreementWallBytes(retryBytes)) {
         // Session refresh did not clear the wall (likely anti-bot). Drop the
         // cached session so the next attempt re-negotiates from scratch.
-        if (env.CONFIG_KV) await env.CONFIG_KV.delete(SENATE_SESSION_KV_KEY).catch(() => {});
+        if (env.CONFIG_KV) await env.CONFIG_KV.delete(SENATE_SESSION_KV_KEY).catch((e) => { logSwallowed('filing-fetcher', 'senate-session-kv-delete', e); });
         const message = `fetcher: senate agreement wall persisted after session refresh for ${sourceUrl}`;
         await markError(env, docId, message, lease);
         throw new IngestRetryError(message, ingestBackoffSeconds(queueAttempt));

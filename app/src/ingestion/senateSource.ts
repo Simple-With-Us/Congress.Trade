@@ -34,6 +34,7 @@
  */
 
 import { trackedFetch } from '../shared/thirdPartyTelemetry.ts';
+import { logSwallowed } from '../shared/log.ts';
 // CT-2459: node-html-parser only (cheerio removed — it was a whole second
 // HTML parser stack for these three small extractions).
 import { parse } from 'node-html-parser';
@@ -778,7 +779,7 @@ async function readSenateBodyPrefix(
       if (done) return { text: text + decoder.decode(), truncated: false };
       text += decoder.decode(value, { stream: true });
       if (text.length > maxChars) {
-        await reader.cancel().catch(() => {});
+        await reader.cancel().catch((e) => { logSwallowed('senate-source', 'reader-cancel-truncated', e); });
         return { text: text.slice(0, maxChars), truncated: true };
       }
     }
@@ -875,7 +876,7 @@ export async function establishSenateSession(
   // refusal (since 2026-10-23 the Akamai edge answers this POST with 403
   // "Access Denied", CT-2442), and a refused jar must never reach KV.
   if (agree.status >= 300 && agree.status < 400) {
-    await agree.body?.cancel().catch(() => {});
+    await agree.body?.cancel().catch((e) => { logSwallowed('senate-source', 'agreement-redirect-body-cancel', e); });
   } else if (agree.status === 200) {
     // The form sits past byte 5,000 of eFD's landing page, so up to
     // SENATE_AGREEMENT_PAGE_MAX_CHARS is read, never the whole body.  An
@@ -1094,7 +1095,7 @@ export async function fetchSenatePtrFilings(
             `watcher: senate cached session invalid (HTTP ${data.status} ${logSafeHeaderToken(contentType)}, server=${logSafeHeaderToken(server)}), retrying handshake`,
           );
           if (sessionKv) {
-            await sessionKv.delete(SENATE_SESSION_KV_KEY).catch(() => {});
+            await sessionKv.delete(SENATE_SESSION_KV_KEY).catch((e) => { logSwallowed('senate-source', 'session-kv-delete', e); });
           }
           pageError = true;
           break;
