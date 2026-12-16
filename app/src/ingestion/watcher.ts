@@ -64,7 +64,7 @@ import { recordDisclosureLatencyCandidate, storageMissing } from './tradeLatency
 import { enqueueIngestionOutboxNow, ingestionOutboxInsertForDoc } from './outbox.ts';
 import { resolveSecret } from '../secrets/infisical.ts';
 import { pollOgeExecutive } from './ogeSource.ts';
-import { watcherSourceIoSignal } from './watcherSourceIo.ts';
+import { SENATE_SOURCE_IO_BUDGET_MS, watcherSourceIoSignal } from './watcherSourceIo.ts';
 import { consumeGovernedD1Writes } from '../shared/d1Budget.ts';
 import { cleanFilerName } from '../extraction/nameNormalizer.ts';
 
@@ -1303,7 +1303,7 @@ export async function runWatcher(
         // Skip this poll tick to respect failure backoff
       } else {
         await setLastAttemptAt(env, 'house', now);
-        // Fresh 7s budget per source.  A timer created once at tick entry
+        // Fresh budget per source (7 s; Senate 13 s).  A timer created once at tick entry
         // would already be spent by the time Senate and OGE run.
         await pollHouse(env, now, watcherSourceIoSignal(options.signal), options.signal);
         result.house = 'success';
@@ -1364,7 +1364,9 @@ export async function runWatcher(
         // Skip this poll tick to respect failure backoff (proxy recovery catch-up bypasses)
       } else {
         await setLastAttemptAt(env, 'senate', now);
-        await pollSenate(env, now, watcherSourceIoSignal(options.signal));
+        // Senate's own budget: the residential proxy is slow (2.2-2.8 s per
+        // eFD request) and gets a 10 s answer deadline.
+        await pollSenate(env, now, watcherSourceIoSignal(options.signal, SENATE_SOURCE_IO_BUDGET_MS));
         result.senate = 'success';
         if (senateEdgeBackoff) {
           console.log(

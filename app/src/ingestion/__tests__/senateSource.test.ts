@@ -60,9 +60,10 @@ import {
   SENATE_SESSION_KV_KEY,
   SENATE_PROXY_EGRESS_BACKOFF_MS,
   SENATE_PROXY_FIRST_ANSWER_TIMEOUT_MS,
+  SENATE_DIRECT_FALLBACK_MIN_BUDGET_MS,
   proxyRetryFitsSourceBudget,
 } from '../senateSource.ts';
-import { watcherSourceIoSignal } from '../watcherSourceIo.ts';
+import { SENATE_SOURCE_IO_BUDGET_MS, watcherSourceIoSignal } from '../watcherSourceIo.ts';
 import {
   SenateHttpError,
   SenateProxyEgressError,
@@ -853,14 +854,58 @@ describe('Senate eFD edge deny (CT-2442)', () => {
       ).toBe(false);
       expect(
         proxyRetryFitsSourceBudget(
-          7_000,
+          SENATE_SOURCE_IO_BUDGET_MS,
           0,
           SENATE_PROXY_FIRST_ANSWER_TIMEOUT_MS,
         ),
       ).toBe(true);
     });
 
-    it('falls back to direct under the pollSenate 7s source budget when the proxy black-holes', async () => {
+    it('gives a slow residential proxy 10 s per request and fits that wait in the pollSenate budget', () => {
+      // eFD through the Texas proxy answers in 2.2-2.8 s; 3 s counted it as down (2026-12-15).
+      expect(SENATE_PROXY_FIRST_ANSWER_TIMEOUT_MS).toBe(10_000);
+      expect(SENATE_SOURCE_IO_BUDGET_MS).toBeGreaterThanOrEqual(
+        SENATE_PROXY_FIRST_ANSWER_TIMEOUT_MS + SENATE_DIRECT_FALLBACK_MIN_BUDGET_MS,
+      );
+    });
+
+    it('keeps a slow proxy whose answer comes in under the deadline instead of falling back', async () => {
+      const calls: Call[] = [];
+      const fetchImpl = efd(calls, async (c) => {
+        if (c.egress === 'proxy') await new Promise((resolve) => setTimeout(resolve, 40));
+        return undefined;
+      });
+
+      const out = await fetchSenatePtrFilings(
+        { ...searchWindow, proxyUrl: PROXY, proxyFirstAnswerTimeoutMs: 200, signal: new AbortController().signal },
+        fetchImpl,
+      );
+
+      expect(out.map((f) => f.pipelineDocId)).toEqual(['S-edge-1']);
+      expect(calls.every((c) => c.egress === 'proxy')).toBe(true);
+    });
+
+    it('never surfaces a bare edge deny when the budget runs out just after the direct fallback is denied', async () => {
+      const calls: Call[] = [];
+      const budget = new AbortController();
+      const fetchImpl = efd(calls, (c) => {
+        if (c.egress === 'proxy') connectRefused();
+        // The direct answer lands as the source budget expires.
+        budget.abort(new DOMException('source budget spent', 'TimeoutError'));
+        return akamaiDenied();
+      });
+
+      const err = await fetchSenatePtrFilings(
+        { ...searchWindow, proxyUrl: PROXY, signal: budget.signal },
+        fetchImpl,
+      ).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(SenateProxyEgressError);
+      // A proxy outage is not an eFD edge deny: no 6 h backoff for it.
+      expect(isSenateEdgeDeniedError(err)).toBe(false);
+    });
+
+    it('falls back to direct under the pollSenate source budget when the proxy black-holes', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const calls: Call[] = [];
       const direct = efd(calls, () => undefined);
@@ -871,7 +916,7 @@ describe('Senate eFD edge deny (CT-2442)', () => {
       }) as typeof fetch;
 
       const out = await fetchSenatePtrFilings(
-        { ...searchWindow, proxyUrl: PROXY, signal: watcherSourceIoSignal() },
+        { ...searchWindow, proxyUrl: PROXY, signal: watcherSourceIoSignal(undefined, SENATE_SOURCE_IO_BUDGET_MS) },
         fetchImpl,
       );
 
