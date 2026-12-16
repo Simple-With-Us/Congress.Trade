@@ -590,7 +590,7 @@ final class CongressTradeTests: XCTestCase {
             sleeper: { _ in }
         )
         store.modelContext = container.mainContext
-        let pageItems = (1...50).map { #"{"id":"t\($0)","cursor":\($0)}"# }
+        let pageItems = (1...50).map { #"{"id":"t\#($0)","cursor":\#($0)}"# }
         MockURLProtocol.handler = { request in
             if request.url?.path.contains("/feed") == true {
                 let since = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
@@ -623,7 +623,7 @@ final class CongressTradeTests: XCTestCase {
         )
         store.modelContext = container.mainContext
         let capture = RequestCapture()
-        let pageItems = (1...50).map { #"{"id":"t\($0)","cursor":\($0)}"# }
+        let pageItems = (1...50).map { #"{"id":"t\#($0)","cursor":\#($0)}"# }
         MockURLProtocol.handler = { request in
             capture.record(request.url)
             if request.url?.path.contains("/feed") == true {
