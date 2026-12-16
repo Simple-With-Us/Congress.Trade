@@ -160,7 +160,7 @@ describe('shared legal chrome and theme path', () => {
       expect(html).toContain('h2{font-size:17px;font-weight:700');
       expect(html).toContain('--sans:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif');
       expect(html).toContain('ul{padding-left:20px;list-style:disc}');
-      expect(html).toContain('Congress<span class="dot">.</span>Trade');
+      expect(html).toContain('<img class="brand-logo"');
     }
     expect(TOS_HTML).toContain('<h1>Terms of Service</h1>');
     expect(TOS_HTML).toContain('<p class="eff">Effective December 2, 2026</p>');

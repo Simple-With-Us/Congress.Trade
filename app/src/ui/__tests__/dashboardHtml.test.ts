@@ -2059,7 +2059,7 @@ describe('DASHBOARD_HTML', () => {
     expect(DASHBOARD_SOURCE).toContain("label: 'Up to $1k'");
     expect(DASHBOARD_SOURCE).toContain("label: 'Up to $15k'");
     expect(DASHBOARD_SOURCE).toContain('[0, 1000]');
-    expect(DASHBOARD_SOURCE).toContain("label: 'Over $1M'");
+    expect(DASHBOARD_SOURCE).toContain("label: 'Over $1m'");
     expect(DASHBOARD_SOURCE).toContain('class="amount-bars tier-');
     expect(DASHBOARD_SOURCE).toContain('class="amount-range fc-amt-val"');
     expect(DASHBOARD_SOURCE).toContain('cell: amountCellHtml');
