@@ -202,8 +202,14 @@ function scrub(fields: LogFields | undefined): LogFields {
 
 /** The only error detail ever logged: its class mapped onto ERROR_KINDS. */
 export function errorKindOf(err: unknown): string {
-  if (err instanceof Error && typeof err.name === 'string' && ERROR_KINDS.has(err.name)) return err.name;
-  return 'Error';
+  try {
+    // Read once: Error subclasses can expose a getter rather than a string field.
+    const name = err instanceof Error ? err.name : undefined;
+    return typeof name === 'string' && ERROR_KINDS.has(name) ? name : 'Error';
+  } catch {
+    // An unreadable error kind cannot turn logging into a second failure.
+    return 'Error';
+  }
 }
 
 function emit(level: LogLevel, component: string, event: string, fields?: LogFields): void {

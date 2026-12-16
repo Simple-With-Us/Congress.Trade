@@ -154,6 +154,19 @@ describe('logSwallowed — no error text, ever', () => {
     expect(errorKindOf(forged2)).toBe('Error');
   });
 
+  it('still swallows when reading an Error name fails', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const err = new Error('private rejection text');
+    Object.defineProperty(err, 'name', {
+      get() { throw new Error('private accessor text'); },
+    });
+    expect(() => logSwallowed('telemetry', 'usage-telemetry-r2-listing', err)).not.toThrow();
+    expect(warn).toHaveBeenCalledOnce();
+    const line = warn.mock.calls[0][0] as string;
+    expect(JSON.parse(line)).toMatchObject({ component: 'telemetry', event: 'usage-telemetry-r2-listing', errorKind: 'Error' });
+    expect(line).not.toContain('private');
+  });
+
   it('never emits a forged-identifier error name on the wire', () => {
     const spy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const forged = new Error('x') as Error & { name: string };
