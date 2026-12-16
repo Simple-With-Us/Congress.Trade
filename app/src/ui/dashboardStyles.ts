@@ -554,6 +554,15 @@ export const DASHBOARD_CSS = /* css */ `
   .panel-close:hover { color:var(--text); background:var(--panel-2); border-color:var(--border); }
   .btn.ghost.sm.on { color: var(--accent); border-color: var(--accent); }
   td.state { text-align: center; color: var(--text-dim); padding: 22px 13px; }
+  /* CT-1616: recovery actions inside empty states (Trades table/cards, the
+     Trends zero-KPI note). */
+  .state-actions { display: inline-flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; justify-content: center; }
+  p.note.state-actions { display: flex; justify-content: flex-start; align-items: center; }
+  /* The state card is not an interactive trade row: normal flow lets the
+     message and its recovery buttons stack instead of landing in the trade
+     grid's narrow chevron column. */
+  .trades-card.state { display: block; cursor: default; }
+  .trades-card.state .state-actions { justify-content: flex-start; }
   .tkr { font-family: var(--mono); font-weight: 700; }
   /* ---- ticker logos (ported from socratictrade.com) ---- */
   .asset-cell { display: flex; align-items: center; gap: 9px; min-width: 0; }

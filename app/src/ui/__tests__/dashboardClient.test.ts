@@ -64,6 +64,13 @@ type Client = {
   tradeFilingLinksHtml: (row: Record<string, string>, filing?: Record<string, string>) => string;
   openAsset: (ticker: string) => void;
   openMember: (filerId: string) => void;
+  stateRowHtml: (cols: number, html: string) => string;
+  stateCardsHtml: (html: string) => string;
+  tradesFiltersNarrowed: () => boolean;
+  tradesEmptyActionsHtml: () => string;
+  widenTradesWindow: () => void;
+  loadPeopleDirectory: () => Promise<void>;
+  loadAssetsDirectory: () => Promise<void>;
 };
 
 let dom: JSDOM;
@@ -1115,5 +1122,84 @@ describe('small numeric and identity helpers', () => {
     const before = JSON.stringify(rows);
     client.sortRows(rows);
     expect(JSON.stringify(rows)).toBe(before);
+  });
+});
+
+describe('CT-1616 empty-state recovery actions', () => {
+  it('stateRowHtml/stateCardsHtml wrap trusted markup without escaping it', () => {
+    expect(client.stateRowHtml(4, '<b>x</b>')).toBe('<tr><td class="state" colspan="4"><b>x</b></td></tr>');
+    expect(client.stateCardsHtml('<b>x</b>')).toBe('<div class="trades-card state"><b>x</b></div>');
+  });
+
+  it('tradesFiltersNarrowed is false at the defaults and true per control', () => {
+    const q = win.document.getElementById('qSearch') as HTMLInputElement;
+    const winSel = win.document.getElementById('tradesGlobalWindow') as HTMLSelectElement;
+    expect(client.tradesFiltersNarrowed()).toBe(false);
+
+    q.value = 'pelosi';
+    expect(client.tradesFiltersNarrowed()).toBe(true);
+    q.value = '';
+
+    winSel.value = '1825d';
+    expect(client.tradesFiltersNarrowed()).toBe(true);
+    winSel.value = '90d';
+
+    const chip = win.document.querySelector('#qSideGroup .side-chip') as HTMLElement;
+    chip.classList.add('on');
+    expect(client.tradesFiltersNarrowed()).toBe(true);
+    chip.classList.remove('on');
+    expect(client.tradesFiltersNarrowed()).toBe(false);
+  });
+
+  it('tradesEmptyActionsHtml is empty at the defaults and offers Clear + Widen when narrowed', () => {
+    const q = win.document.getElementById('qSearch') as HTMLInputElement;
+    const winSel = win.document.getElementById('tradesGlobalWindow') as HTMLSelectElement;
+    expect(client.tradesEmptyActionsHtml()).toBe('');
+
+    q.value = 'aapl';
+    const html = client.tradesEmptyActionsHtml();
+    expect(html).toContain('Clear filters');
+    expect(html).toContain('resetSharedFilters()');
+    expect(html).toContain('Widen to 5 Years');
+    expect(html).toContain('widenTradesWindow()');
+    q.value = '';
+
+    // Already at the widest window: the widen shortcut goes away.
+    winSel.value = '1825d';
+    const widened = client.tradesEmptyActionsHtml();
+    expect(widened).toContain('Clear filters');
+    expect(widened).not.toContain('Widen to 5 Years');
+    winSel.value = '90d';
+  });
+
+  it('widenTradesWindow moves the shared window selects to 5 Years', () => {
+    const winSel = win.document.getElementById('tradesGlobalWindow') as HTMLSelectElement;
+    const trSel = win.document.getElementById('trGlobalWindow') as HTMLSelectElement;
+    winSel.value = '90d';
+    client.widenTradesWindow();
+    expect(winSel.value).toBe('1825d');
+    if (trSel) expect(trSel.value).toBe('1825d');
+    winSel.value = '90d';
+    if (trSel) trSel.value = '90d';
+  });
+});
+
+describe('CT-1620 directory loading skeletons', () => {
+  it('loadPeopleDirectory paints skeleton rows, not a text row, while loading', async () => {
+    const body = win.document.getElementById('peopleBody')!;
+    body.innerHTML = '';
+    const p = client.loadPeopleDirectory();
+    expect(body.innerHTML).toContain('sk sk-line');
+    expect(body.innerHTML).not.toContain('Loading directory');
+    await p;
+  });
+
+  it('loadAssetsDirectory paints skeleton rows, not a text row, while loading', async () => {
+    const body = win.document.getElementById('assetsBody')!;
+    body.innerHTML = '';
+    const p = client.loadAssetsDirectory();
+    expect(body.innerHTML).toContain('sk sk-line');
+    expect(body.innerHTML).not.toContain('Loading directory');
+    await p;
   });
 });

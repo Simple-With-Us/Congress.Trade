@@ -896,6 +896,15 @@ function stateRow(cols, text) {
 function stateCards(text) {
   return '<div class="trades-card state">' + esc(text) + '</div>';
 }
+/* CT-1616: action-bearing variants for the empty result set. The recovery
+   buttons are trusted, locally-built markup, so they must NOT go through
+   esc() the way the plain-text states above do. */
+function stateRowHtml(cols, html) {
+  return '<tr><td class="state" colspan="' + cols + '">' + html + '</td></tr>';
+}
+function stateCardsHtml(html) {
+  return '<div class="trades-card state">' + html + '</div>';
+}
 /* Skeleton-shimmer loading placeholders (shape-matched, no layout shift). */
 function skCards(n) {
   var out = ''; for (var i = 0; i < (n || 6); i++)
@@ -1578,6 +1587,43 @@ function tradesCardsActive(cards) {
   if (!cards) return false;
   try { return window.getComputedStyle(cards).display !== 'none'; } catch (e) { return false; }
 }
+/* CT-1616: is any feed-narrowing control away from its default? The empty
+   state's recovery actions only make sense when something is actually
+   filtering; an unfiltered empty feed is a true "no rows yet". The branch /
+   party / side chips are shared between Trades and Trends (applyPartySelection
+   and friends write both control groups), so one global check serves both
+   surfaces. */
+function tradesFiltersNarrowed() {
+  if (tradesSearchQuery()) return true;
+  if (document.querySelector('.branch-toggle.on, .party-chip.on, .side-chip.on')) return true;
+  var win = document.querySelector('.tr-window-select');
+  if (win && win.value && win.value !== '90d') return true;
+  var from = el('qFrom'); var to = el('qTo');
+  if ((from && from.value) || (to && to.value)) return true;
+  return false;
+}
+/* Keep every other filter and widen only the window, to the longest the UI
+   offers: "All Time" was removed 2026-09-21 (5-year retention cap; it timed
+   out on iOS while returning the 5-Year count), so 5 Years is the widest
+   honest step. */
+function widenTradesWindow() {
+  var sel = el('tradesGlobalWindow') || document.querySelector('.tr-window-select');
+  if (!sel) return;
+  sel.value = '1825d';
+  onSharedWindowChange(sel);
+}
+/* Recovery buttons for an empty result set: reset everything, or widen the
+   window. Locally-built, trusted markup (no user input) rendered through
+   stateRowHtml/stateCardsHtml. */
+function tradesEmptyActionsHtml() {
+  if (!tradesFiltersNarrowed()) return '';
+  var html = '<span class="state-actions"><button type="button" class="btn ghost sm" onclick="resetSharedFilters()">Clear filters</button>';
+  var win = document.querySelector('.tr-window-select');
+  if (!win || win.value !== '1825d') {
+    html += ' <button type="button" class="btn ghost sm" onclick="widenTradesWindow()">Widen to 5 Years</button>';
+  }
+  return html + '</span>';
+}
 function renderTrades() {
 
   var body = el('tradesBody');
@@ -1613,8 +1659,19 @@ function renderTrades() {
   });
   rows = sortRows(rows);
   if (rows.length === 0) {
-    if (!cardsActive) body.innerHTML = stateRow(cols.length, 'No transactions match these filters.');
-    if (cards && cardsActive) cards.innerHTML = stateCards('No transactions match these filters.');
+    // CT-1616: plain text left the user to undo every control by hand; offer
+    // the recovery actions when a filter actually narrowed the feed to zero.
+    var emptyActions = tradesEmptyActionsHtml();
+    if (!cardsActive) {
+      body.innerHTML = emptyActions
+        ? stateRowHtml(cols.length, esc('No transactions match these filters.') + '<br>' + emptyActions)
+        : stateRow(cols.length, 'No transactions match these filters.');
+    }
+    if (cards && cardsActive) {
+      cards.innerHTML = emptyActions
+        ? stateCardsHtml(esc('No transactions match these filters.') + '<br>' + emptyActions)
+        : stateCards('No transactions match these filters.');
+    }
     updateTradesCountMsg(0); maybeInitResize(); syncTradesTableWidth(); return;
   }
   if (cardsActive) {
@@ -7322,7 +7379,9 @@ function loadPeopleDirectory() {
   var body = el('peopleBody');
   var countEl = el('peopleCount');
   if (!body) return Promise.resolve();
-  body.innerHTML = stateRow(3, 'Loading directory…');
+  // CT-1620: skeleton rows while loading (Trends/Trades already do this).
+  // The header stays visible — only the tbody is ever replaced.
+  body.innerHTML = skRows(3, 12);
   if (countEl) countEl.textContent = '';
   var now = Date.now();
   var useCache = PEOPLE_CACHE && (now - PEOPLE_CACHE_AT) < PEOPLE_TTL_MS;
@@ -7561,7 +7620,9 @@ function loadAssetsDirectory() {
   var body = el('assetsBody');
   var countEl = el('assetsCount');
   if (!body) return Promise.resolve();
-  body.innerHTML = stateRow(3, 'Loading directory…');
+  // CT-1620: skeleton rows while loading (Trends/Trades already do this).
+  // The header stays visible — only the tbody is ever replaced.
+  body.innerHTML = skRows(3, 12);
   if (countEl) countEl.textContent = '';
   var now = Date.now();
   var useCache = ASSETS_CACHE && (now - ASSETS_CACHE_AT) < ASSETS_TTL_MS;
@@ -8288,6 +8349,12 @@ function loadTrSummary() {
 	      kpiInfo('Approx. Volume', estUsd(d.estimatedVolumeUsd), EST_VOLUME_TIP, null, optionFootnote(d.optionCount)) + 
       kpiInfo('Net Flow', netHtml(d.estimatedNetFlowUsd), NET_FLOW_TIP, "scrollToChart('trTime')", sparkNetFlow) +
       kpiInfo('Buy Pressure', sent, BUY_PRESSURE_TIP, "scrollToChart('trTime')", sparkBuyPressure);
+    // CT-1616: all-zero tiles under an active filter set read as broken; say
+    // so and offer the same recovery actions as the Trades empty state.
+    if (!d.totalTrades && tradesFiltersNarrowed()) {
+      box.innerHTML += '<p class="note state-actions">No trades match the active filters in this window. ' +
+        tradesEmptyActionsHtml() + '</p>';
+    }
   }).catch(function (e) { box.innerHTML = kpi('Summary', '<span style="font-size:13px">' + esc(e.message) + '</span>'); });
 }
 

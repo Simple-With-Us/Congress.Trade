@@ -34,6 +34,17 @@ import { APP_STORE_URL } from './appLinks.ts';
 import { DASHBOARD_CSS_VERSION } from './dashboardStyles.ts';
 import { DASHBOARD_APP_JS_VERSION } from './dashboardClient.ts';
 
+/** CT-1620: skeleton rows for the directory tables' initial paint, matching
+ *  the skRows() shape the client script swaps in while loading (both keep
+ *  the header visible; only the tbody is ever replaced). */
+function directorySkeletonRows(): string {
+  let out = '';
+  for (let i = 0; i < 12; i++) {
+    out += '<tr><td colspan="3"><div class="sk sk-line"></div></td></tr>';
+  }
+  return out;
+}
+
 /**
  * Filing Latency Comparison ("speed proof") section markup, shared between its
  * three placements:
@@ -127,6 +138,10 @@ export const DASHBOARD_HTML = /* html */ `<!DOCTYPE html>
 <meta name="twitter:description" content="%TWITTER_DESCRIPTION%" />
 <meta name="twitter:image" content="%TWITTER_IMAGE%" />
 <meta name="twitter:image:alt" content="%OG_IMAGE_ALT%" />
+<!-- Structured data (CT-1636): server-filled JSON-LD — Organization/WebSite
+     (+SearchAction) and Dataset on every page, Person on a resolved ?member=
+     deep link. See src/ui/jsonLd.ts. -->
+%JSON_LD%
 <!-- Icons / PWA -->
 <link rel="icon" href="/favicon.ico?v=10" sizes="32x32" />
 <link rel="icon" type="image/png" href="/icon-192.png?v=10" sizes="192x192" /><!-- 512 stays manifest-only (CT-2459): a document icon link downloads 140 KB nobody renders at that size. -->
@@ -615,7 +630,7 @@ ${speedProofSectionHtml('trends')}
           <th scope="col" class="col-fit" data-sort="chamber" aria-sort="none" title="Sort by branch, party, state"><button type="button" class="th-sort-btn" onclick="sortPeopleDirectory('chamber')">Branch • Party • State <span class="sort-ind" aria-hidden="true"></span></button></th>
           <th scope="col" class="col-num" data-sort="trades" aria-sort="none" title="Sort by trade count (all time)"><button type="button" class="th-sort-btn" onclick="sortPeopleDirectory('trades')">Trades <span class="sort-ind" aria-hidden="true"></span></button></th>
         </tr></thead>
-        <tbody id="peopleBody"><tr><td colspan="3" class="state">Loading directory…</td></tr></tbody>
+        <tbody id="peopleBody">${directorySkeletonRows()}</tbody>
       </table></div>
       <p class="note" id="peopleCount"></p>
       <div class="table-wrap people-table-wrap" id="assetsTableWrap" style="display:none"><table id="assetsTable" class="people-table">
@@ -624,7 +639,7 @@ ${speedProofSectionHtml('trends')}
           <th scope="col" class="col-num" data-sort="trades" aria-sort="none" tabindex="0" role="button" onclick="sortAssetsDirectory('trades')" title="Sort by trade count (all time)">Trades <span class="sort-ind" aria-hidden="true"></span></th>
           <th scope="col" class="col-num" data-sort="members" aria-sort="none" tabindex="0" role="button" onclick="sortAssetsDirectory('members')" title="Sort by politician count (all time)">Politicians <span class="sort-ind" aria-hidden="true"></span></th>
         </tr></thead>
-        <tbody id="assetsBody"><tr><td colspan="3" class="state">Loading directory…</td></tr></tbody>
+        <tbody id="assetsBody">${directorySkeletonRows()}</tbody>
       </table></div>
       <p class="note" id="assetsCount" style="display:none"></p>
     </div>
