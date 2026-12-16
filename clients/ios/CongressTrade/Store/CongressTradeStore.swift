@@ -828,10 +828,34 @@ final class CongressTradeStore: ObservableObject {
             // historical crawl. Users change the window/page-size/page
             // controls if they want a different slice; the list they see is
             // the list we load.
+            // CT-1623: idle timer polls resume from the filter's own forward
+            // watermark (`?since=`) instead of refetching the full first page
+            // and its server-side COUNT(*). Only the default newest-first
+            // first page is delta-safe: any search, party/asset-class
+            // narrowing, non-default direction, or deeper pagination keeps the
+            // full snapshot so cache replacement stays exact (CT-2459).
+            // The delta request itself must follow the server's forward-cursor
+            // contract: omit sort/order so `/feed?since=` walks cursor_seq ASC.
+            // Reusing the screen's `sort=tx_date&order=desc` can return only
+            // the newest page of a burst and advance past unseen rows.
+            let filterKey = Self.syncFilterKey(
+                chambers: chambers,
+                range: selectedTimeRange,
+                tradeTypes: selectedTradeTypes
+            )
+            let deltaCursor: Int? = (!full
+                && page == 0
+                && tickerParam == nil
+                && memberNameParam == nil
+                && selectedParties.isEmpty
+                && selectedAssetClass == .all
+                && orderParam == SortDirection.descending.rawValue)
+                ? cursorStore.cursor(for: filterKey)
+                : nil
             let response = try await fetchPageWithRetry(
                 FeedQuery(
                     limit: pageLimit,
-                    since: nil,
+                    since: deltaCursor,
                     ticker: tickerParam,
                     // Free-text politician search must use memberName= (LIKE),
                     // not member= (exact filer/bioguide id). CT UX P0.
@@ -843,19 +867,26 @@ final class CongressTradeStore: ObservableObject {
                     assetClass: selectedAssetClass.queryValue,
                     from: from,
                     to: to,
-                    sort: "tx_date",
-                    order: orderParam,
+                    // Delta polls follow the server's forward-cursor contract
+                    // (cursor_seq ASC). The screen's newest-first tx_date sort
+                    // is only for full snapshot pages.
+                    sort: deltaCursor == nil ? "tx_date" : nil,
+                    order: deltaCursor == nil ? orderParam : nil,
                     offset: offsetParam
                 )
             )
-            try replaceCache(with: response)
+            if deltaCursor != nil {
+                try mergeDeltaCache(with: response)
+            } else {
+                try replaceCache(with: response)
+            }
             feed = response
             // `total` is the server's COUNT(*) over the SERVER-side filters,
             // independent of limit/offset (`readClientTradeList`), so it is a
-            // real total and not the page size. It is omitted only on a
-            // zero-delta `?since=` poll, which this store never sends — hence
+            // real total and not the page size. It is omitted on a zero-delta
+            // `?since=` poll (CT-1623 sends those on idle timer cycles), hence
             // the plain `if let` rather than a reset to 0, which would blank a
-            // valid count if the server ever started omitting it.
+            // valid count.
             if let total = response.total { tradeTotal = total }
             if let bootstrapTask {
                 bootstrap = try await bootstrapTask.value
@@ -863,11 +894,6 @@ final class CongressTradeStore: ObservableObject {
             lastSuccessfulRefresh = Date()
             isOffline = false
             // Forward watermark only (for optional background catch-up of brand-new rows).
-            let filterKey = Self.syncFilterKey(
-                chambers: chambers,
-                range: selectedTimeRange,
-                tradeTypes: selectedTradeTypes
-            )
             if let cursor = response.cursor { cursorStore.setCursor(cursor, for: filterKey) }
             if signedIn {
                 // Account state changes only through user action on this
@@ -1170,6 +1196,30 @@ final class CongressTradeStore: ObservableObject {
         )
         for trade in try context.fetch(staleDescriptor) {
             context.delete(trade)
+        }
+        if context.hasChanges {
+            try context.save()
+        }
+        try trimCache(in: context)
+    }
+
+    /// Merges a `?since=` delta poll into the cache: upsert the new rows and
+    /// trim, but never delete unseen rows — a delta response only carries
+    /// rows NEWER than the watermark, so absence is not retraction (CT-1623).
+    private func mergeDeltaCache(with response: ClientFeedResponse) throws {
+        guard let context = modelContext else { return }
+        let seenIDs = response.items.map(\.id)
+        let upsertDescriptor = FetchDescriptor<ClientTrade>(
+            predicate: #Predicate { seenIDs.contains($0.id) }
+        )
+        let existing = try context.fetch(upsertDescriptor)
+        let byID = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for item in response.items {
+            if let cached = byID[item.id] {
+                cached.apply(item)
+            } else {
+                context.insert(item)
+            }
         }
         if context.hasChanges {
             try context.save()
