@@ -29,18 +29,24 @@ describe('CT-1636 renderJsonLd', () => {
     expect(types).toContain('WebSite');
     expect(types).toContain('Dataset');
 
-    const site = b.find((x) => x['@type'] === 'WebSite') as Record<string, any>;
+    const site = b.find((x) => x['@type'] === 'WebSite') as {
+      potentialAction: { '@type': string; target: { urlTemplate: string }; 'query-input': string };
+    };
     const action = site.potentialAction;
     expect(action['@type']).toBe('SearchAction');
     expect(action.target.urlTemplate).toBe('https://congress.trade/?view=trades&fq={search_term_string}');
     expect(action['query-input']).toBe('required name=search_term_string');
 
-    const dataset = b.find((x) => x['@type'] === 'Dataset') as Record<string, any>;
+    const dataset = b.find((x) => x['@type'] === 'Dataset') as {
+      isAccessibleForFree: boolean;
+      license?: string;
+      distribution: Array<{ encodingFormat: string }>;
+    };
     expect(dataset.isAccessibleForFree).toBe(true);
     // No license field: the Terms only license Premium delivered data, not
     // the public dataset (owner review 2026-12-15).
     expect(dataset.license).toBeUndefined();
-    const formats = (dataset.distribution as Array<Record<string, string>>).map((d) => d.encodingFormat);
+    const formats = dataset.distribution.map((d) => d.encodingFormat);
     expect(formats).toContain('application/rss+xml');
     expect(formats).toContain('text/csv');
     expect(JSON.stringify(dataset.distribution)).toContain('/api/feed.xml');
@@ -57,7 +63,12 @@ describe('CT-1636 renderJsonLd', () => {
       memberDistrict: 'D-CA-11',
       memberBioguideId: 'P000197',
     });
-    const person = blocks(html).find((x) => x['@type'] === 'Person') as Record<string, any>;
+    const person = blocks(html).find((x) => x['@type'] === 'Person') as {
+      name: string;
+      jobTitle: string;
+      sameAs: string;
+      url: string;
+    };
     expect(person.name).toBe('Nancy Pelosi');
     expect(person.jobTitle).toBe('U.S. Congress (D-CA-11)');
     expect(person.sameAs).toBe('https://bioguide.congress.gov/search/bio/P000197');
@@ -72,7 +83,7 @@ describe('CT-1636 renderJsonLd', () => {
     expect(html).not.toContain('</script><script>alert');
     expect(html).toContain('\\u003c/script>');
     // Still valid JSON inside every block.
-    const person = blocks(html).find((x) => x['@type'] === 'Person') as Record<string, any>;
+    const person = blocks(html).find((x) => x['@type'] === 'Person') as { name: string };
     expect(person.name).toBe('Evil </script><script>alert(1)</script>');
   });
 
