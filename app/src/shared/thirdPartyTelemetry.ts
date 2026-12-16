@@ -27,6 +27,7 @@ import { startDatadogSpan } from './datadog.ts';
 import { withDatadogLlmObs } from './datadogLlmobs.ts';
 import type { Env, ThirdPartyUsageTelemetryEvent } from './types.ts';
 import { abortIfSignal } from './signalAbort.ts';
+import { logSwallowed } from './log.ts';
 
 interface TelemetryContext {
   env: Env;
@@ -101,14 +102,18 @@ export async function inspectUsageTelemetryFallback(
       pending += listed.objects.length;
       truncated = listed.truncated === true;
     }
-  } catch {}
+  } catch (e) {
+    logSwallowed('telemetry', 'usage-telemetry-r2-listing', e);
+  }
   try {
     const row = await env.DB.prepare(
       'SELECT COUNT(*) AS pending FROM usage_telemetry_fallback_events',
     ).first<{ pending: number }>();
     available = true;
     pending += Math.max(0, Number(row?.pending ?? 0));
-  } catch {}
+  } catch (e) {
+    logSwallowed('telemetry', 'usage-telemetry-fallback-count', e);
+  }
   const circuitOpen = await isUsageTelemetryCircuitOpen(env);
   return available
     ? { available, pending, truncated, circuitOpen }
@@ -877,7 +882,9 @@ async function markUsageTelemetryD1DrainComplete(env: Env): Promise<void> {
   if (!kv) return;
   try {
     await kv.put(USAGE_TELEMETRY_D1_DRAIN_COMPLETE_KV_KEY, '1');
-  } catch {}
+  } catch (e) {
+    logSwallowed('telemetry', 'usage-telemetry-drain-complete-marker-write', e);
+  }
 }
 
 // --- R2 outbox object-count bookkeeping (durable in CONFIG_KV; one key) -------
@@ -906,7 +913,9 @@ async function writeUsageTelemetryOutboxCount(env: Env, count: number): Promise<
   if (!kv) return;
   try {
     await kv.put(USAGE_TELEMETRY_OUTBOX_COUNT_KV_KEY, String(Math.max(0, Math.floor(count))));
-  } catch {}
+  } catch (e) {
+    logSwallowed('telemetry', 'usage-telemetry-outbox-count-marker-write', e);
+  }
 }
 
 /** Best-effort adjust; a lost update only shifts the soft cap by a few objects
@@ -1618,7 +1627,9 @@ async function drainUsageTelemetryFallbackPage(
       try {
         await storage?.delete(object.key);
         r2Removed += 1;
-      } catch {}
+      } catch (e) {
+        logSwallowed('telemetry', 'usage-telemetry-r2-expiry-sweep', e);
+      }
       expired += 1;
       continue;
     }
