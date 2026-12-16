@@ -93,6 +93,11 @@ const LEGAL_THEME_RUNTIME = /* html */ `<script>
   function applyTheme(effective) {
     var theme = effective === 'dark' ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', theme);
+    var logo = document.getElementById('brandLogo');
+    if (logo) {
+      var next = theme === 'dark' ? logo.getAttribute('data-src-dark') : logo.getAttribute('data-src-light');
+      if (next && logo.getAttribute('src') !== next) logo.setAttribute('src', next);
+    }
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', theme === 'dark' ? '#0b1120' : '#eff3f8');
     syncThemeSegUI();
@@ -170,7 +175,7 @@ ${LEGAL_THEME_BOOT}
   header{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 35px;border-bottom:1px solid var(--border);
          background:rgba(10,16,30,.6);position:sticky;top:0;backdrop-filter:blur(8px)}
   html[data-theme="light"] header{background:#fff;-webkit-backdrop-filter:none;backdrop-filter:none}
-  .brand{font-weight:700;font-size:16px;font-family:var(--sans)}.brand .dot{color:var(--accent)}
+  .brand{display:inline-flex;align-items:center}.brand .brand-logo{height:26px;width:auto;display:block}
   a{color:var(--accent);text-decoration:underline}
   a:focus-visible,.theme-seg-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
   main{max-width:820px;margin:0 auto;padding:32px 35px 64px}
@@ -195,7 +200,7 @@ ${LEGAL_THEME_BOOT}
 </style>
 </head>
 <body>
-<header><a class="brand" href="/">Congress<span class="dot">.</span>Trade</a>${legalThemeSegHtml()}</header>
+<header><a class="brand" href="/" aria-label="Congress.Trade - home"><img class="brand-logo" id="brandLogo" src="/assets/brand-logo-light.webp?v=21" data-src-dark="/assets/brand-logo-dark.webp?v=21" data-src-light="/assets/brand-logo-light.webp?v=21" alt="Congress.Trade" width="920" height="184" decoding="async" /></a>${legalThemeSegHtml()}</header>
 <main>
 ${body}
 <p style="margin-top:36px"><a href="/">&larr; Back to Congress.Trade</a></p>
