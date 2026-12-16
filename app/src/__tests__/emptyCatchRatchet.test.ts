@@ -14,9 +14,10 @@
  * both would double-count every client catch.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { logEvent } from '../shared/log.ts';
 
 // Measured 2026-12-15 on main after the second conversion batch
 // (operational backend files + delivery alert paths). Only ever move these DOWN.
@@ -80,4 +81,24 @@ describe('CT-1625 silent-catch ratchet', () => {
       expect(text).toContain("from './log.ts'");
     }
   });
+});
+
+// Check the runtime registry against literal production call sites so a new
+// warning cannot silently lose its diagnostic label.
+it('emits the registered labels at every literal logSwallowed call site', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const unmatched: string[] = [];
+  try {
+    for (const file of backendFiles()) {
+      const text = readFileSync(file, 'utf8');
+      for (const [, component, event] of text.matchAll(/\blogSwallowed\(\s*'([a-z0-9-]+)',\s*'([a-z0-9-]+)'/g)) {
+        logEvent('warn', component, event);
+        const { component: emittedComponent, event: emittedEvent } = JSON.parse(warn.mock.lastCall![0] as string);
+        if (emittedComponent !== component || emittedEvent !== event) unmatched.push(`${file}: ${component}/${event}`);
+      }
+    }
+    expect(unmatched).toEqual([]);
+  } finally {
+    warn.mockRestore();
+  }
 });
