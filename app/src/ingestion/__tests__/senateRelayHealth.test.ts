@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   isSenateRelayUnreachable,
+  probeSenateRelay,
   senateRelayAuthHeaders,
   senateRelayHost,
   senateRelayBaseUrl,
 } from '../senateRelayHealth.ts';
+import type { Env } from '../../shared/types.ts';
 
 describe('isSenateRelayUnreachable', () => {
   it('treats Cloudflare origin-down statuses as unreachable', () => {
@@ -45,5 +47,31 @@ describe('senateRelayAuthHeaders', () => {
 
   it('sends a Bearer token when set', () => {
     expect(senateRelayAuthHeaders('abc')).toEqual({ authorization: 'Bearer abc' });
+  });
+});
+
+describe('probeSenateRelay cleanup', () => {
+  it('keeps the successful result when releasing the response body fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const cancel = vi.fn(() => { throw new TypeError('private cleanup detail'); });
+    const fetchImpl: typeof fetch = async () => new Response(new ReadableStream({ cancel }));
+    try {
+      const result = await probeSenateRelay(
+        { SENATE_RELAY_URL: 'https://relay.example.test' } as Env,
+        new Date('2026-01-01T00:00:00Z'),
+        fetchImpl,
+      );
+      expect(result).toMatchObject({ ok: true, configured: true, mode: 'relay', status: 200 });
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledOnce();
+      const line = warn.mock.calls[0][0] as string;
+      expect(JSON.parse(line)).toMatchObject({
+        level: 'warn', component: 'senate-relay-health', event: 'probe-body-cancel', errorKind: 'TypeError',
+      });
+      expect(line).not.toContain('private cleanup detail');
+      expect(line).not.toContain('relay.example.test');
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

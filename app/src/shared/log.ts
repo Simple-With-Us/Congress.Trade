@@ -126,10 +126,34 @@ const FIXED_EVENTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'target-parked-overflow-notify',
     'webhook-terminal-notify',
   ]),
+  'filing-fetcher': new Set([
+    'agreement-wall-retry-body-cancel',
+    'error-response-body-cancel',
+    'head-error-body-cancel',
+    'oversize-body-cancel',
+    'reader-cancel-oversize',
+    'relay-unreachable-body-cancel',
+    'senate-session-kv-delete',
+  ]),
+  'senate-browser-fetch': new Set([
+    'abortable-onabort-work',
+    'abortable-pre-aborted-work',
+    'agreement-title-wait',
+    'browser-close',
+    'warmup-failure-browser-close',
+  ]),
   'senate-paper-media': new Set([
     'media-batch',
     'media-download-attempt',
     'media-download-attempt-2',
+  ]),
+  'senate-relay-health': new Set([
+    'probe-body-cancel',
+  ]),
+  'senate-source': new Set([
+    'agreement-redirect-body-cancel',
+    'reader-cancel-truncated',
+    'session-kv-delete',
   ]),
   'settings': new Set([
     'logo-display-read',

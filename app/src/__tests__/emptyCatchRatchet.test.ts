@@ -19,11 +19,10 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { logEvent } from '../shared/log.ts';
 
-// Measured 2026-12-15 on main after the second conversion batch
-// (operational backend files + delivery alert paths). Only ever move these DOWN.
+// Measured after the ingestion fetch/browser conversion batch. Only ever move these DOWN.
 const BASELINE = {
   backendEmptyCatch: 19,
-  backendEmptyPromiseCatch: 28,
+  backendEmptyPromiseCatch: 12,
   clientEmptyCatch: 46,
   clientEmptyPromiseCatch: 0,
   documentEmptyPromiseCatch: 1, // boot script's documented non-fatal SW registration

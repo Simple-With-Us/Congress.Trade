@@ -18,6 +18,7 @@
 
 import type { Env } from '../shared/types.ts';
 import { trackedFetch } from '../shared/thirdPartyTelemetry.ts';
+import { logSwallowed } from '../shared/log.ts';
 
 export const SENATE_RELAY_HEALTH_KV_KEY = 'senate-relay:health';
 export const SENATE_RELAY_PROBE_TIMEOUT_MS = 5_000;
@@ -107,7 +108,7 @@ export async function probeSenateRelay(
       fetchImpl,
     );
     status = res.status;
-    await res.body?.cancel().catch(() => {});
+    await res.body?.cancel().catch((e) => { logSwallowed('senate-relay-health', 'probe-body-cancel', e); });
     const ok = res.ok;
     const result: SenateRelayHealthResult = {
       ok,
