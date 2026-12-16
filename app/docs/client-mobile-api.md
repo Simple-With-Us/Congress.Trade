@@ -598,8 +598,9 @@ were verified live on 2026-08-11 and pinned by
   `"Executive Branch"` for an `EXEC-*` filer with no curated entry, and for any
   other filer filed under `chamber: "executive"` (a competitor-minted `MANUAL-*`
   official; no title is guessed). The same
-  `title` field is on the `member.profile` object from `GET
-  /api/client/v1/member/:memberIdOrName` and on `GET /api/analytics/member/
+  `title` field is on the top-level `member` object from `GET
+  /api/client/v1/member/:memberIdOrName` (there is no `member.profile`
+  wrapper) and on `GET /api/analytics/member/
   :filerId`'s `profile`.
 - `performance.pricesAsOf` (added 2026-09-18) on `GET /api/client/v1/member/
   :memberIdOrName`, and `pricesAsOf` on `GET /api/analytics/member-performance`,

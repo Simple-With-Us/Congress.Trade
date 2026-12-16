@@ -48,7 +48,9 @@ tags:
   - name: Market
     description: Cached market/enrichment data (cross-app sharing)
   - name: Auth
-    description: End-user authentication (Google OAuth + magic link)
+    description: End-user authentication (Google OAuth + magic link + Sign in with Apple)
+  - name: Billing
+    description: Premium billing (Stripe checkout/portal + Apple IAP)
   - name: Client
     description: Backend-owned mobile contract (/api/client/v1)
 paths:
@@ -198,6 +200,17 @@ paths:
           content:
             text/csv: {}
         "429": { $ref: "#/components/responses/RateLimited" }
+  /api/feed.xml:
+    get:
+      tags: [Feed]
+      summary: RSS 2.0 feed of recent trades
+      description: "Same filters as /api/transactions (e.g. ?ticker=AAPL&chamber=senate). Public."
+      operationId: rssFeed
+      responses:
+        "200":
+          description: RSS 2.0 document.
+          content:
+            application/rss+xml: {}
   /api/stream:
     get:
       tags: [Delivery]
@@ -295,6 +308,18 @@ paths:
           content:
             image/*: {}
         "204": { description: No logo available (cacheable miss); clients should fall back to a monogram. }
+  /api/photos/member:
+    get:
+      tags: [Feed]
+      summary: Cached member portrait
+      description: "Serves the member's congressional portrait from the local pack when available, else proxies the upstream congressional CDN. Keyed by the `key` query param carried on member photoUrl values."
+      operationId: memberPhoto
+      parameters:
+        - { name: key, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Image bytes (local pack or proxied upstream congressional CDN; content type varies by source image). }
+        "204": { description: No portrait available (short cache so a newly built pack shows up within minutes). }
+        "400": { $ref: "#/components/responses/BadRequest" }
   /api/members:
     get:
       tags: [Feed]
@@ -312,6 +337,31 @@ paths:
                   members:
                     type: array
                     items: { $ref: "#/components/schemas/MemberRosterEntry" }
+                  count: { type: integer }
+  /api/assets:
+    get:
+      tags: [Feed]
+      summary: Traded-asset roster
+      description: "Every ticker with at least one non-deprecated trade, most-active first. Cached ~30 min. Response: `{ assets: [{ ticker, name, assetClass, txCount, memberCount }], count }`."
+      operationId: listAssets
+      responses:
+        "200":
+          description: Asset roster.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  assets:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ticker: { type: string }
+                        name: { type: string, nullable: true, description: Canonical company name; null until enriched. }
+                        assetClass: { type: string, nullable: true }
+                        txCount: { type: integer }
+                        memberCount: { type: integer }
                   count: { type: integer }
   /api/subscriptions:
     post:
@@ -799,11 +849,17 @@ paths:
                 type: object
                 properties:
                   user: { $ref: "#/components/schemas/PublicUser" }
-                  entitlement: { type: string, enum: [free, premium] }
+                  entitlement: { $ref: "#/components/schemas/Entitlement" }
                   admin:
                     type: object
                     properties:
                       allowed: { type: boolean }
+                  auth:
+                    type: object
+                    description: Sign-in providers actually usable right now.
+                    properties:
+                      appleWeb: { type: boolean }
+                      xWeb: { type: boolean }
                   billing: { type: object }
   /auth/logout:
     post:
@@ -845,6 +901,87 @@ paths:
           description: |
             Redirect to the initiating origin with `?login=ok|error|unverified`.
             For the iOS client, redirects to `congresstrade://auth?token=<session-token>`.
+  /auth/apple:
+    post:
+      tags: [Auth]
+      summary: Native Sign in with Apple — verify identityToken, create session
+      description: "The client forwards the ASAuthorizationAppleIDProvider identityToken JWS as-is; the server verifies RS256 against Apple's JWKS before trusting any claim."
+      operationId: authAppleNative
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identityToken]
+              properties:
+                identityToken: { type: string }
+                nonce: { type: string }
+                fullName: { type: string, nullable: true, description: "Apple only provides a name on first consent." }
+      responses:
+        "200":
+          description: Session established (cookie set; token also returned for native clients).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  token: { type: string }
+                  user: { $ref: "#/components/schemas/PublicUser" }
+                  entitlement: { $ref: "#/components/schemas/Entitlement" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { description: Identity token failed verification. }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { description: Apple sign-in not enabled. }
+  /auth/apple/status:
+    get:
+      tags: [Auth]
+      summary: Sign in with Apple availability
+      description: "Public, no side effects; the login sheet hides a dead Apple button from this."
+      operationId: authAppleStatus
+      responses:
+        "200":
+          description: Apple sign-in flags.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  web: { type: boolean, description: True only when web SIWA (Services ID + key) is configured too. }
+  /auth/apple/start:
+    get:
+      tags: [Auth]
+      summary: Begin Sign in with Apple (website SIWA)
+      operationId: authAppleStart
+      responses:
+        "302": { description: Redirect to Apple's authorize URL. }
+        "503": { description: Apple sign-in not configured/enabled. }
+  /auth/apple/callback:
+    get:
+      tags: [Auth]
+      summary: Sign in with Apple callback (GET)
+      operationId: authAppleCallbackGet
+      responses:
+        "302": { description: Redirect home after code exchange. }
+    post:
+      tags: [Auth]
+      summary: Sign in with Apple callback — exchange code, create session, redirect home
+      operationId: authAppleCallback
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                code: { type: string }
+                id_token: { type: string }
+                state: { type: string }
+                user: { type: string, description: "Apple's one-time JSON name/email blob, present on first consent only." }
+      responses:
+        "302": { description: "Redirect with `?login=ok` (or an error marker)." }
+        "400": { $ref: "#/components/responses/BadRequest" }
   /auth/magic/request:
     post:
       tags: [Auth]
@@ -889,6 +1026,107 @@ paths:
           description: |
             Redirect with `?login=ok` (or `?login=expired` on a bad token).
             For the iOS origin, redirects to `congresstrade://auth?token=<session-token>`.
+  /billing/status:
+    get:
+      tags: [Billing]
+      summary: Billing capabilities + current entitlement
+      operationId: billingStatus
+      responses:
+        "200":
+          description: Capability flags plus the caller's entitlement.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hasCustomer: { type: boolean }
+                  entitlement: { $ref: "#/components/schemas/Entitlement" }
+  /billing/checkout:
+    post:
+      tags: [Billing]
+      summary: Create a Stripe Checkout session
+      operationId: billingCheckout
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                plan: { type: string, enum: [monthly, annual], default: monthly }
+      responses:
+        "200":
+          description: Checkout session URL; a Premium user with an existing subscription is refused instead of double-charged.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "503": { description: Checkout not configured. }
+  /billing/apple/confirm:
+    post:
+      tags: [Billing]
+      summary: Confirm an Apple IAP purchase against a signed-in account
+      operationId: billingAppleConfirm
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Carries the App Store signed transaction (JWS).
+              properties:
+                jws: { type: string }
+      responses:
+        "200": { description: Purchase verified and linked; entitlement updated. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "503": { description: Apple IAP not enabled. }
+  /billing/portal:
+    post:
+      tags: [Billing]
+      summary: Create a Stripe Billing Portal session
+      operationId: billingPortal
+      responses:
+        "200":
+          description: Portal session URL.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string }
+        "400": { description: No billing account yet. }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "502": { description: Portal session creation failed upstream. }
+        "503": { description: Portal not configured. }
+  /billing/webhook:
+    post:
+      tags: [Billing]
+      summary: Stripe event sink
+      description: "Verifies the `stripe-signature` HMAC against STRIPE_WEBHOOK_SECRET over the RAW body, then reconciles subscription state."
+      operationId: billingStripeWebhook
+      responses:
+        "200": { description: Event received. }
+        "400": { description: Signature verification failed. }
+        "503": { description: Webhook not configured. }
+  /api/webhooks/apple:
+    post:
+      tags: [Billing]
+      summary: App Store Server Notifications V2 sink
+      operationId: appleServerWebhook
+      responses:
+        "200":
+          description: Event received.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  receivedAt: { type: string, format: date-time }
+        "503": { description: Apple IAP not enabled. }
   /api/client/v1/bootstrap:
     get:
       tags: [Client]
@@ -907,7 +1145,7 @@ paths:
                     type: object
                     properties:
                       user: { $ref: "#/components/schemas/PublicUser" }
-                      entitlement: { type: string, enum: [free, premium] }
+                      entitlement: { $ref: "#/components/schemas/Entitlement" }
                   capabilities:
                     type: object
                     properties:
@@ -933,7 +1171,36 @@ paths:
                 type: object
                 properties:
                   user: { $ref: "#/components/schemas/PublicUser" }
-                  entitlement: { type: string, enum: [free, premium] }
+                  entitlement: { $ref: "#/components/schemas/Entitlement" }
+  /api/client/v1/entitlements/apple/redeem:
+    post:
+      tags: [Client]
+      summary: Redeem an Apple IAP purchase WITHOUT an account (device-scoped grant)
+      description: "Unauthenticated by design (App Store Guideline 5.1.1(v)). Issues a device entitlement token the client presents on later calls."
+      operationId: clientAppleRedeemAnonymous
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Carries the App Store signed transaction (JWS).
+              properties:
+                jws: { type: string }
+      responses:
+        "200":
+          description: Purchase verified; device-scoped entitlement issued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entitlement: { $ref: "#/components/schemas/Entitlement" }
+                  plan: { type: string, enum: [monthly, annual] }
+                  expiresAt: { type: string, nullable: true }
+                  deviceEntitlementToken: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "503": { description: Apple IAP not enabled. }
   /api/client/v1/feed:
     get:
       tags: [Client]
@@ -948,14 +1215,37 @@ paths:
         - { $ref: "#/components/parameters/since" }
         - { $ref: "#/components/parameters/ticker" }
         - { $ref: "#/components/parameters/member" }
+        - { $ref: "#/components/parameters/memberName" }
         - { $ref: "#/components/parameters/chamber" }
         - { $ref: "#/components/parameters/txType" }
+        - { $ref: "#/components/parameters/party" }
+        - name: assetClass
+          in: query
+          schema: { type: string }
+          description: "Instrument-class filter; `assetCategory` is accepted as an alias."
+        - name: minAmount
+          in: query
+          schema: { type: number, minimum: 0 }
+        - name: maxAmount
+          in: query
+          schema: { type: number, minimum: 0 }
         - { $ref: "#/components/parameters/from" }
         - { $ref: "#/components/parameters/to" }
+        - { $ref: "#/components/parameters/feedSort" }
         - name: order
           in: query
           schema: { type: string, enum: [asc, desc] }
+          description: "Default `desc` when neither `since` nor `order` is sent; forward `since` polls default to ascending cursor order."
         - { $ref: "#/components/parameters/limit" }
+        - { $ref: "#/components/parameters/offset" }
+        - { $ref: "#/components/parameters/source" }
+        - name: stockAct
+          in: query
+          schema: { type: string, enum: [on_time, late, severely_late] }
+        - name: owner
+          in: query
+          schema: { type: string }
+          description: Trade owner filter (e.g. self, spouse, child).
       responses:
         "200":
           description: Feed page.
@@ -1013,6 +1303,12 @@ paths:
         - name: order
           in: query
           schema: { type: string, enum: [asc, desc], default: desc }
+        - name: include
+          in: query
+          schema: { type: string, example: analytics }
+          description: "CSV of optional sections. `analytics` adds the company-drawer block (buy pressure, buys/sells over time, top buyers/sellers, performance-after-buys) under an `analytics` key; omitted entirely unless requested, and `null` when that section is unavailable."
+        - { $ref: "#/components/parameters/window" }
+        - { $ref: "#/components/parameters/granularity" }
       responses:
         "200":
           description: Ticker bundle (feed-style envelope fields included).
@@ -1040,9 +1336,11 @@ paths:
           required: true
           schema: { type: string, maxLength: 120 }
         - { $ref: "#/components/parameters/limit" }
+        - { $ref: "#/components/parameters/feedSort" }
         - name: order
           in: query
           schema: { type: string, enum: [asc, desc], default: desc }
+        - { $ref: "#/components/parameters/window" }
       responses:
         "200":
           description: Member bundle.
@@ -1143,7 +1441,7 @@ paths:
               properties:
                 type:
                   type: string
-                  enum: [update_preferences, create_subscription, update_subscription, delete_subscription, start_checkout, request_export, delete_account]
+                  enum: [update_preferences, create_subscription, update_subscription, delete_subscription, register_device, unregister_device, start_checkout, request_export, redeem_apple_purchase, link_apple_entitlement, delete_account]
                 payload: { type: object }
                 idempotencyKey: { type: string }
       responses:
@@ -1152,8 +1450,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CommandResponse" }
-        "201":
-          description: Command executed successfully.
+        "202":
+          description: "Command accepted but still queued/running — poll GET /api/client/v1/commands/{id}. The route returns 200 (terminal or replay) or 202, never 201."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CommandResponse" }
@@ -1296,6 +1594,11 @@ components:
       in: query
       schema: { type: string, enum: [B, S, E] }
       description: "Buy / Sell / Exchange (codes B|S|E). Legacy P accepted and treated as Buy."
+    feedSort:
+      name: sort
+      in: query
+      schema: { type: string, enum: [cursor, tx_date, published] }
+      description: "Sort key. `/api/client/v1/member/{memberIdOrName}` defaults to `tx_date`; feed falls back to cursor order on forward polls."
     from:
       name: from
       in: query
@@ -1521,11 +1824,33 @@ components:
         marketCapBuckets:
           type: array
           items: { type: string, enum: [mega, large, mid, small, micro, nano] }
+    Entitlement:
+      type: object
+      description: |
+        Derived access level for a user or anonymous visitor (never stored) —
+        an OBJECT, matching shared/types.ts `Entitlement`.
+      properties:
+        premium: { type: boolean, description: True when premium features (full history, export) are unlocked. }
+        status: { type: string, nullable: true, description: Raw Stripe subscription status; null for anonymous / never-subscribed / Apple-granted. }
+        plan: { type: string, enum: [monthly, annual], nullable: true }
+        trialing: { type: boolean }
+        trialEnd: { type: string, nullable: true }
+        currentPeriodEnd: { type: string, nullable: true }
+        cancelAtPeriodEnd: { type: boolean }
+        source:
+          type: string
+          enum: [stripe, apple, apple_anonymous]
+          description: "Which provider the premium grant comes from. Only populated by the async resolver; `apple_anonymous` appears solely on POST /api/client/v1/entitlements/apple/redeem responses."
     PublicSubscription:
       type: object
+      description: |
+        Shared by the /api/subscriptions and /api/client/v1/subscriptions
+        surfaces, which differ on two fields: `clientId` is emitted ONLY by
+        /api/subscriptions (spread from the stored row); `memberLabels` /
+        `unresolvedMembers` are added ONLY by /api/client/v1/subscriptions.
       properties:
         id: { type: string }
-        clientId: { type: string, description: "`user:<id>` for account-owned rows." }
+        clientId: { type: string, description: "`user:<id>` for account-owned rows. /api/subscriptions surface only — the client surface omits it." }
         delivery: { type: string, enum: [webhook, sse] }
         targetUrl: { type: string, nullable: true }
         filters: { $ref: "#/components/schemas/SubscriptionFilters" }
@@ -1533,6 +1858,14 @@ components:
         active: { type: boolean }
         createdAt: { type: string }
         hasSecret: { type: boolean }
+        memberLabels:
+          type: array
+          items: { type: string }
+          description: Names for the stored member filters. /api/client/v1 surface only.
+        unresolvedMembers:
+          type: array
+          items: { type: string }
+          description: Free-text member filters that match no filer; present only when non-empty. /api/client/v1 surface only.
         secret: { type: string, description: Returned only once, at creation or rotation. }
         streamUrl: { type: string, description: SSE helper URL containing the one-time secret; only at creation for sse delivery. }
     SecurityRef:
@@ -1587,6 +1920,16 @@ components:
         marketCapBucket: { type: string, nullable: true }
         companyName: { type: string, nullable: true, description: Canonical name from securities_ref; null until enriched. }
         logoUrl: { type: string, nullable: true, description: "Same-origin cached logo proxy path, e.g. /api/logos/ticker?symbol=AAPL." }
+    ClientTradeMember:
+      type: object
+      description: The member projection embedded in a ClientTrade feed row (smaller than the member-detail MemberProfile).
+      properties:
+        id: { type: string }
+        name: { type: string, nullable: true }
+        chamber: { type: string, enum: [house, senate, executive], nullable: true }
+        party: { type: string, nullable: true }
+        state: { type: string, nullable: true }
+        photoUrl: { type: string, nullable: true }
     ClientTrade:
       type: object
       properties:
@@ -1594,7 +1937,7 @@ components:
         docId: { type: string }
         cursor: { type: integer }
         asset: { $ref: "#/components/schemas/ClientAsset" }
-        member: { $ref: "#/components/schemas/MemberProfile" }
+        member: { $ref: "#/components/schemas/ClientTradeMember" }
         transaction:
           type: object
           properties:
@@ -1603,9 +1946,19 @@ components:
             amountMin: { type: number, nullable: true }
             amountMax: { type: number, nullable: true }
             owner: { type: string, nullable: true }
-        source: { type: string }
+            estValue: { type: number, nullable: true, description: Bracket-midpoint dollar estimate. }
+            isOption: { type: boolean, description: True when the disclosed instrument is an option. }
+        filing:
+          type: object
+          description: Provenance of the disclosure document itself. All fields null for seed_dataset rows, which have no owning filing.
+          properties:
+            filedDate: { type: string, format: date, nullable: true }
+            firstSeenAt: { type: string, nullable: true }
+            sourceUrl: { type: string, nullable: true }
+            stockActStatus: { type: string, enum: [on_time, late, severely_late], nullable: true }
+            lagDays: { type: integer, nullable: true, description: Days between trade date and filing date. }
+        source: { type: string, enum: [primary, seed_dataset] }
         confidence: { type: number }
-        filedAt: { type: string, nullable: true }
     MemberProfile:
       type: object
       nullable: true
@@ -1616,15 +1969,23 @@ components:
         party: { type: string, nullable: true }
         state: { type: string, nullable: true }
         district: { type: string, nullable: true }
+        committees:
+          type: array
+          items: { type: string }
+          description: Committee names; empty array when unknown.
         photoUrl: { type: string, nullable: true }
+        title: { type: string, nullable: true, description: 'Curated agency/position label for executive-branch filers (e.g. "Treasury Secretary"); null for House/Senate filers.' }
     TradeSummary:
       type: object
       properties:
-        tradeCount: { type: integer }
+        totalTrades: { type: integer }
         buyCount: { type: integer }
         sellCount: { type: integer }
         exchangeCount: { type: integer }
-        estimatedNetFlowUsd: { type: number, description: Bracket-midpoint estimate; null/unknown-side rows excluded from every bucket. }
+        estimatedVolumeUsd: { type: number, nullable: true, description: Bracket-midpoint gross volume estimate. }
+        estimatedNetFlowUsd: { type: number, nullable: true, description: Bracket-midpoint estimate; null/unknown-side rows excluded from every bucket. }
+        firstTrade: { type: string, format: date, nullable: true }
+        lastTrade: { type: string, format: date, nullable: true }
         memberCount: { type: integer, description: Ticker detail only. }
         uniqueTickers: { type: integer, description: Member detail only. }
         uniqueAssets: { type: integer, description: Member detail only. }
@@ -1656,7 +2017,7 @@ components:
         userId: { type: string }
         type:
           type: string
-          enum: [update_preferences, create_subscription, update_subscription, delete_subscription, start_checkout, request_export, delete_account]
+          enum: [update_preferences, create_subscription, update_subscription, delete_subscription, register_device, unregister_device, start_checkout, request_export, redeem_apple_purchase, link_apple_entitlement, delete_account]
         status:
           type: string
           enum: [queued, running, succeeded, failed, canceled]
