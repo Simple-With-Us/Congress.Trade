@@ -85,7 +85,7 @@ enum AppleSignInNonce {
 /// — both use SwiftUI's `SignInWithAppleButton`, which manages its own
 /// `ASAuthorizationController` + presentation context, so no delegate/context
 /// provider boilerplate is needed here, unlike the Google flow's
-/// `ASWebAuthenticationSession` in `SettingsView.AuthPresentationContext`).
+/// `ASWebAuthenticationSession` in the removed SettingsView).
 extension CongressTradeStore {
     /// Handles the `SignInWithAppleButton(.signIn) { } onCompletion:` result.
     /// On success, forwards the identity token to `POST /auth/apple` and

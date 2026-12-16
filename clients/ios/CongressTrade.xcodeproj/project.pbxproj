@@ -16,7 +16,6 @@
 		33255C8B65CE5D57BEA0FD21 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 174A07BA61795B86BDB4680A /* AppDelegate.swift */; };
 		3371CCA65D08A24FF22974CC /* CongressTradeWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4C7664CE19D4129836BD2C07 /* CongressTradeWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		370D2F2464BBCC7421D280A0 /* CongressTradeWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE8AFE3C1246C9784D767563 /* CongressTradeWidget.swift */; };
-		39DB62AB8DDF6A793CC85212 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0581F1E0FA9E674A8DCFAB97 /* SettingsView.swift */; };
 		4308206D9F2A7BBBD5C5AA01 /* CongressTradeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35DCB2F2A6141B54963BA496 /* CongressTradeStore.swift */; };
 		4837D1981DFE50931AEE71ED /* AuthenticationServices.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CF41FEDB3A57F8AABEE02647 /* AuthenticationServices.framework */; };
 		4AB52C3CF1A18B50A94ECF8A /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E9479AF84239696A19A494DB /* WidgetKit.framework */; };
@@ -77,7 +76,6 @@
 
 /* Begin PBXFileReference section */
 		000EC5BF9DE684A3C1BBB545 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
-		0581F1E0FA9E674A8DCFAB97 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		174A07BA61795B86BDB4680A /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		180D3FC66744FB8E539F2705 /* CongressTradeTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CongressTradeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1939539E64C47D229BA5B405 /* EagleSplashView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EagleSplashView.swift; sourceTree = "<group>"; };
@@ -189,7 +187,6 @@
 			isa = PBXGroup;
 			children = (
 				D9A917373D55B3A8D9D05CDB /* PremiumSheet.swift */,
-				0581F1E0FA9E674A8DCFAB97 /* SettingsView.swift */,
 			);
 			path = Status;
 			sourceTree = "<group>";
@@ -441,7 +438,6 @@
 				D10A2276A5D67E5847C43234 /* PushNotificationManager.swift in Sources */,
 				E9A8D71944BCB023B677EE5F /* SeeAllTradesHandoff.swift in Sources */,
 				5C311D25040A164B751721AD /* SentryTelemetry.swift in Sources */,
-				39DB62AB8DDF6A793CC85212 /* SettingsView.swift in Sources */,
 				2C4A62E17A2B5A42FB5581C5 /* TickerDetailView.swift in Sources */,
 				08F5CC435429D278ACA20DEB /* TradeDetailView.swift in Sources */,
 				5BAEB0EB0379AFD0F2A7932B /* TrendsView.swift in Sources */,
