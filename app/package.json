@@ -17,7 +17,7 @@
     "preview:deploy": "bash scripts/deploy-preview.sh",
     "sentry:sourcemaps": "node ../scripts/sentry-upload-browser-sourcemaps.mjs",
     "build:client": "deno run -A scripts/build-dashboard-client.ts",
-    "check:client": "deno run -A scripts/build-dashboard-client.ts --check",
+    "check:client": "deno run -A scripts/build-dashboard-client.ts --check && deno run -A scripts/check-dashboard-client-served.ts",
     "lint:client": "eslint src/ui/client/dashboard.js"
   },
   "imports": {
