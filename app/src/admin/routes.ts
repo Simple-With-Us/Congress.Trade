@@ -12215,7 +12215,7 @@ async function recordScanReaderResult(
       doc_id: z.string().optional(),
       link: z.string().optional(),
       disclosureDate: z.string().optional(),
-      filed_date: z.string().optional(),
+      filed_date: z.string().nullish(),
       firstName: z.string().optional(),
       lastName: z.string().optional(),
     })
@@ -12238,11 +12238,11 @@ async function recordScanReaderResult(
         provider: z.string().min(1),
         chamber: z.string().min(1),
         provider_key: z.string().min(1),
-        first_observed_at: z.string().optional(),
-        last_observed_at: z.string().optional(),
-        source_url: z.string().optional(),
-        filed_date: z.string().optional(),
-        filer_name: z.string().optional(),
+        first_observed_at: z.string().nullish(),
+        last_observed_at: z.string().nullish(),
+        source_url: z.string().nullish(),
+        filed_date: z.string().nullish(),
+        filer_name: z.string().nullish(),
         payload: z.unknown().optional(),
       })
       .passthrough()
