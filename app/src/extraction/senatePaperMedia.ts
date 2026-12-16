@@ -28,6 +28,7 @@ import {
   buildOpenRouterClassifier,
   openRouterAttributionHeaders,
 } from '../shared/openRouterAttribution.ts';
+import { logSwallowed } from '../shared/log.ts';
 
 const EFD_MEDIA_HOST = 'efd-media-public.senate.gov';
 const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
@@ -149,7 +150,9 @@ async function loadMediaAsDataUrl(
           return `data:${contentType.split(';')[0].trim()};base64,${arrayBufferToBase64(buf)}`;
         }
       }
-    } catch {}
+    } catch (e) {
+    logSwallowed('senate-paper-media', 'media-download-attempt', e);
+  }
   }
 
   // 2. Try Senate relay /fetch-doc if configured
@@ -181,7 +184,9 @@ async function loadMediaAsDataUrl(
           return `data:${contentType.split(';')[0].trim()};base64,${arrayBufferToBase64(buf)}`;
         }
       }
-    } catch {}
+    } catch (e) {
+    logSwallowed('senate-paper-media', 'media-download-attempt-2', e);
+  }
   }
 
   // 3. Fallback direct fetch with browser headers & Referer
@@ -209,7 +214,9 @@ async function loadMediaAsDataUrl(
         return `data:${contentType.split(';')[0].trim()};base64,${arrayBufferToBase64(buf)}`;
       }
     }
-  } catch {}
+  } catch (e) {
+    logSwallowed('senate-paper-media', 'media-batch', e);
+  }
 
   return null;
 }

@@ -1,5 +1,6 @@
 import { BENCHMARK_SCHEMA_STATEMENTS } from '../benchmark/schema.ts';
 import { phantomFilerAliasStatements } from '../shared/phantomFilerAliases.ts';
+import { logSwallowed } from '../shared/log.ts';
 
 /** Base schema needed before the incremental, idempotent admin migration list. */
 export const BASE_SCHEMA_STATEMENTS = [
@@ -1818,7 +1819,9 @@ export async function runMigrations(db: { prepare: (sql: string) => { run: () =>
   for (const sql of statements) {
     try {
       await db.prepare(sql).run();
-    } catch {}
+    } catch (e) {
+    logSwallowed('admin', 'migration-statement-run', e);
+  }
   }
 }
 

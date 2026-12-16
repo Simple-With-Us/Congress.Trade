@@ -55,6 +55,7 @@ import {
   generateCodeVerifier,
   generateCodeChallenge,
 } from './x.ts';
+import { logSwallowed } from '../shared/log.ts';
 
 const OAUTH_STATE_COOKIE = 'ct_oauth_state';
 const OAUTH_VERIFIER_COOKIE = 'ct_oauth_code_verifier';
@@ -193,7 +194,9 @@ export function buildAuthRouter(): Hono<{ Bindings: Env }> {
     } else if (referer) {
       try {
         requestOrigin = new URL(referer).origin;
-      } catch {}
+      } catch (e) {
+    logSwallowed('auth', 'referer-origin-parse', e);
+  }
     }
     const isSecure = isSecureRequest(c);
     // Host-only cookies: Domain is deliberately omitted (CT-AUD-007).
@@ -294,9 +297,9 @@ export function buildAuthRouter(): Hono<{ Bindings: Env }> {
     if (referer) {
       try {
         requestOrigin = new URL(referer).origin;
-      } catch {
-        /* keep request origin */
-      }
+      } catch (e) {
+    logSwallowed('auth', 'referer-origin-parse-2', e);
+  }
     }
     const isSecure = isSecureRequest(c);
     setCookie(c, 'ct_auth_origin', requestOrigin, {
@@ -451,7 +454,9 @@ export function buildAuthRouter(): Hono<{ Bindings: Env }> {
     } else if (referer) {
       try {
         requestOrigin = new URL(referer).origin;
-      } catch {}
+      } catch (e) {
+    logSwallowed('auth', 'referer-origin-parse-3', e);
+  }
     }
     const isSecure = isSecureRequest(c);
 

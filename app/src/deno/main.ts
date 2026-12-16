@@ -34,6 +34,7 @@ import {
   recordCronTickOverrun,
   tickOutcomeShouldRecord,
 } from '../shared/cronDeadlineSignal.ts';
+import { logSwallowed } from '../shared/log.ts';
 
 // 1. Initialize the KV namespace used for configuration and Infisical caching.
 // Deno KV Connect does not support queues, so queue bindings are attached only
@@ -54,7 +55,9 @@ globalThis.addEventListener('unhandledrejection', (e: PromiseRejectionEvent) => 
   console.error('Global unhandled rejection:', e.reason);
   try {
     captureException(e.reason);
-  } catch {}
+  } catch (e) {
+    logSwallowed('worker-boot', 'unhandledrejection-capture', e);
+  }
 });
 globalThis.addEventListener('error', (e: ErrorEvent) => {
   e.preventDefault();
@@ -66,7 +69,9 @@ globalThis.addEventListener('error', (e: ErrorEvent) => {
   console.error('Global uncaught error:', reason);
   try {
     captureException(e.error || new Error(String(e.message)));
-  } catch {}
+  } catch (e) {
+    logSwallowed('worker-boot', 'uncaughtexception-capture', e);
+  }
 });
 
 let cachedEnvValues: Record<string, string | undefined> | null = null;
@@ -88,7 +93,9 @@ function buildEnvironmentValues(): Record<string, string | undefined> {
         }
       }
       if (Object.keys(envObj).length > 0) break;
-    } catch {}
+    } catch (e) {
+    logSwallowed('worker-boot', 'env-file-parse', e);
+  }
   }
   for (const key of Object.keys(Deno.env.toObject())) {
     const v = Deno.env.get(key);
@@ -146,7 +153,9 @@ try {
       console.error('settings.SIGHUP refresh failed (keeping last-known-good):', (err as Error).message);
     });
   });
-} catch {}
+} catch (e) {
+    logSwallowed('worker-boot', 'boot-listener-start', e);
+  }
 console.log(`App settings initialized (${settings.keys().length} knobs from Infisical/env)`);
 const sentryResolved = await resolveProductionSentryEnv(secretEnv, resolveSecret);
 const sentryBoot = initProductionSentry(sentryResolved);
@@ -485,7 +494,9 @@ if (!costProfile.disableInternalCron) {
       tickInFlightSinceMs = 0;
       try {
         await flushSentry(2000);
-      } catch {}
+      } catch (e) {
+    logSwallowed('worker-boot', 'sentry-flush-on-error', e);
+  }
     }
   });
 
