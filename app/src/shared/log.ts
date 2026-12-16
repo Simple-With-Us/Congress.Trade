@@ -135,6 +135,10 @@ const FIXED_EVENTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'relay-unreachable-body-cancel',
     'senate-session-kv-delete',
   ]),
+  'latency-snapshots': new Set([
+    'inline-ct-publish-insert',
+    'missing-snapshot-insert',
+  ]),
   'senate-browser-fetch': new Set([
     'abortable-onabort-work',
     'abortable-pre-aborted-work',
@@ -159,6 +163,9 @@ const FIXED_EVENTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'logo-display-read',
     'logo-display-write',
     'refresh-timer-unref',
+  ]),
+  'trade-latency': new Set([
+    'duplicate-observation-delete',
   ]),
   'worker-boot': new Set([
     'boot-listener-start',
