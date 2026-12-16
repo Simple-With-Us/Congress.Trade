@@ -298,7 +298,8 @@ export type MaintenanceLane =
 /** Default per-lane wall-clock budgets (ms) for the Deno minute tick. */
 export const DEFAULT_MAINTENANCE_LANE_TIMEOUT_MS: Record<MaintenanceLane, number> = {
   secrets_refresh: 12_000,
-  watcher: 22_000,
+  // House 7 s + Senate 13 s + OGE 7 s source budgets, plus D1 work.
+  watcher: 30_000,
   deterministic_drain: 15_000,
   agreement_autopublish: 8_000,
   backlog_autopilot: 8_000,

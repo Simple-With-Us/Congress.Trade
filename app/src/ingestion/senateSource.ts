@@ -47,10 +47,10 @@ import {
   sanitizeEfdTransportError,
   senateEfdTransportScrubSecrets,
 } from './senateEdgeDeny.ts';
-import { WATCHER_SOURCE_IO_BUDGET_MS } from './watcherSourceIo.ts';
+import { SENATE_SOURCE_IO_BUDGET_MS } from './watcherSourceIo.ts';
 
 /** Backoff between direct Senate eFD attempts when direct is the only egress. */
-/** Keep direct retry waits under pollSenate's 7s abort when direct is the proxy's fallback. */
+/** Keep direct retry waits inside pollSenate's source budget when direct is the proxy's fallback. */
 export const SENATE_EFD_DIRECT_BACKOFF_MS = [0, 1_000, 2_000];
 export const SENATE_EFD_DIRECT_BACKOFF_WITH_PROXY_MS = [0, 1_000];
 /** In-tick retries on the residential proxy leg before direct fallback (CT-2498). */
@@ -64,7 +64,7 @@ export const SENATE_DIRECT_FALLBACK_MIN_BUDGET_MS = 1_000;
 function watcherSourceIoBudgetRemainingMs(signal: AbortSignal | undefined, startedAtMs: number): number | undefined {
   if (!signal) return undefined;
   if (signal.aborted) return 0;
-  return Math.max(0, WATCHER_SOURCE_IO_BUDGET_MS - (Date.now() - startedAtMs));
+  return Math.max(0, SENATE_SOURCE_IO_BUDGET_MS - (Date.now() - startedAtMs));
 }
 
 export function proxyRetryFitsSourceBudget(
@@ -95,14 +95,19 @@ function isRetryableSenateTransportError(err: unknown): boolean {
  * How long each request of the proxy leg may wait for its HTTP answer (the
  * response headers) before the proxy counts as unreachable.  A black-holed
  * proxy (WireGuard peer down, SYNs dropped) never refuses the connection, so
- * without this deadline it would spend pollSenate's whole 7 s budget and the
- * direct fallback would never run.  Every request gets its own deadline, so a
+ * without this deadline it would spend pollSenate's whole source budget
+ * (SENATE_SOURCE_IO_BUDGET_MS) and the direct fallback would never run.  Every request gets its own deadline, so a
  * proxy that answers the landing GET and then black-holes the agreement POST
  * is caught too.  The deadline covers only the wait for headers: a proxy that
  * answers each request in time keeps the rest of the budget, however long the
  * whole leg takes.  (The name predates the per-request deadline.)
+ *
+ * 10 s, not 3 s (Jay, 2026-12-15): eFD through the Texas residential proxy
+ * answers in 2.2-2.8 s, so a 3 s deadline counted a slow but working proxy
+ * as down, fell back to direct (always edge-denied) and stalled Senate
+ * polling after the 2026-12-15 proxy repair.
  */
-export const SENATE_PROXY_FIRST_ANSWER_TIMEOUT_MS = 3_000;
+export const SENATE_PROXY_FIRST_ANSWER_TIMEOUT_MS = 10_000;
 
 /** True for a fetch rejection that is a network failure: no HTTP answer came back. */
 function isNetworkLevelFetchError(err: unknown): boolean {
@@ -363,7 +368,10 @@ export async function withSenateEfdEgress<T>(
       // Name the proxy outage first: it is the failure to act on, and the
       // direct leg's own answer (usually an edge deny) is only the fallback.
       // Its [edge_denied] tag is left off: the whole failure is not one.
-      if (proxyErr && !opts.signal?.aborted) {
+      // That holds even when the source budget ran out just after the
+      // direct answer came back: a slow or unreachable proxy must never
+      // surface as a bare edge deny, which arms the up-to-6h backoff.
+      if (proxyErr && (!opts.signal?.aborted || isSenateEdgeDeniedError(err))) {
         throw new SenateProxyEgressError(proxyErr, err, transportScrubSecrets);
       }
       tagSenateEgress(err, 'direct');
