@@ -77,6 +77,7 @@ import {
   sweepPipelineStallAlerts,
   type PipelineStallAlertResult,
 } from './pipelineLoudAlerts.ts';
+import { logSwallowed } from '../shared/log.ts';
 
 /** Provider-placeholder bookkeeping rows (tradeLatency.ts
  *  routeProviderOnlyObservationsToReview) are working-as-designed synthetic
@@ -769,7 +770,9 @@ async function maybeAutoRecoverPrice(
   let prev: AutoRecoverEpisode | null = null;
   try {
     prev = await env.CONFIG_KV.get<AutoRecoverEpisode>(kvKey, 'json');
-  } catch {}
+  } catch (e) {
+    logSwallowed('autonomy-sweeps', 'auto-recover-episode-read', e);
+  }
   if (prev && Number.isFinite(Date.parse(prev.attemptedAt))
     && now.getTime() - Date.parse(prev.attemptedAt) < AUTO_RECOVER_RENOTIFY_MS) {
     return null; // already tried in the last 6h
@@ -856,7 +859,9 @@ export async function sweepPollingHeartbeat(
         WHERE attempted_at >= datetime('now', '-48 hours')
         GROUP BY 1`,
     );
-  } catch {}
+  } catch (e) {
+    logSwallowed('autonomy-sweeps', 'auto-recover-attempt-count-probe', e);
+  }
   const lastBySource = new Map<string, string | null>(rows.map((r) => [r.source, r.last_attempt]));
   // A Senate eFD edge-deny backoff (CT-2442) leaves up to 6 hours between
   // senate attempts by design.  That is not a stuck cron, so it must not page
@@ -901,7 +906,9 @@ export async function sweepPollingHeartbeat(
     let episode: { attemptedAt: string } | null = null;
     try {
       episode = await env.CONFIG_KV.get<{ attemptedAt: string }>(kvKey, 'json');
-    } catch {}
+    } catch (e) {
+    logSwallowed('autonomy-sweeps', 'auto-recover-attempt-marker-read', e);
+  }
     const lastNotifiedMs = episode ? Date.parse(episode.attemptedAt) : NaN;
     const renotifyDue = !Number.isFinite(lastNotifiedMs) || now.getTime() - lastNotifiedMs >= HEARTBEAT_RENOTIFY_MS;
     if (!renotifyDue) continue;
@@ -955,7 +962,9 @@ export async function sweepPollingHeartbeat(
     let episode: { attemptedAt: string } | null = null;
     try {
       episode = await env.CONFIG_KV.get<{ attemptedAt: string }>(kvKey, 'json');
-    } catch {}
+    } catch (e) {
+    logSwallowed('autonomy-sweeps', 'auto-recover-attempt-marker-read-2', e);
+  }
     if (!episode) continue;
     try {
       await push(env, {
@@ -963,8 +972,12 @@ export async function sweepPollingHeartbeat(
         message: `${src} has a fresh source_attempts row (age ${ageSec}s, threshold ${maxAgeMin} min).`,
         priority: 0,
       });
-    } catch { /* best-effort */ }
-    try { await env.CONFIG_KV.delete(kvKey); } catch {}
+    } catch (e) {
+    logSwallowed('autonomy-sweeps', 'auto-recover-attempt-marker-write', e);
+  }
+    try { await env.CONFIG_KV.delete(kvKey); } catch (e) {
+    logSwallowed('autonomy-sweeps', 'auto-recover-marker-clear', e);
+  }
   }
 
   return result;
@@ -1006,7 +1019,9 @@ export async function sweepLivenessAlarms(
     let episode: LivenessAlarmEpisode | null = null;
     try {
       episode = await env.CONFIG_KV.get<LivenessAlarmEpisode>(kvKey, 'json');
-    } catch {}
+    } catch (e) {
+    logSwallowed('autonomy-sweeps', 'liveness-alarm-episode-read', e);
+  }
 
     const isBad = check.status === 'stalled' || check.status === 'degraded' || check.status === 'critical';
     if (isBad) {

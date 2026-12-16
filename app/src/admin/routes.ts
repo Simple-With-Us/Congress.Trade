@@ -347,6 +347,7 @@ import {
   listGrantedAdmins,
   normalizeAdminEmail,
 } from './adminAccess.ts';
+import { logSwallowed } from '../shared/log.ts';
 
 // Optional secrets/vars; not declared on Env (frozen). Read defensively.
 type EnvWithAdmin = Env & {
@@ -12213,7 +12214,9 @@ async function recordScanReaderResult(
   // --- POST /backfill-fmp-dumps ---------------------------------------------
   r.post('/backfill-fmp-dumps', async (c) => {
     let body: any = {};
-    try { body = await c.req.json(); } catch {}
+    try { body = await c.req.json(); } catch (e) {
+    logSwallowed('admin', 'backfill-fmp-dumps-body-parse', e);
+  }
     const { chamber, data } = body;
     if (!chamber || !Array.isArray(data)) return c.json({ error: 'invalid payload' }, 400);
 
@@ -12252,7 +12255,9 @@ async function recordScanReaderResult(
   // --- POST /backfill-massive-tickers ---------------------------------------
   r.post('/backfill-massive-tickers', async (c) => {
     let data: any[] = [];
-    try { data = await c.req.json(); } catch {}
+    try { data = await c.req.json(); } catch (e) {
+    logSwallowed('admin', 'backfill-massive-tickers-body-parse', e);
+  }
     if (!Array.isArray(data)) return c.json({ error: 'invalid payload' }, 400);
 
     let inserted = 0;
@@ -12277,7 +12282,9 @@ async function recordScanReaderResult(
   // --- POST /backfill-observations ------------------------------------------
   r.post('/backfill-observations', async (c) => {
     let data: any[] = [];
-    try { data = await c.req.json(); } catch {}
+    try { data = await c.req.json(); } catch (e) {
+    logSwallowed('admin', 'backfill-observations-body-parse', e);
+  }
     if (!Array.isArray(data)) return c.json({ error: 'invalid payload' }, 400);
 
     let inserted = 0;

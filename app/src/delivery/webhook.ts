@@ -46,6 +46,7 @@ import {
   webhookSubscriberConsumptionError,
 } from './pushReceipt.ts';
 import { getLiveRetraction, parseRetractKey, RETRACT_EVENT } from './retractions.ts';
+import { logSwallowed } from '../shared/log.ts';
 
 /** Max delivery attempts before we give up (initial try + retries). */
 const MAX_ATTEMPTS = 5;
@@ -713,7 +714,7 @@ async function alertTerminalDelivery(
     text: `subscription: ${subscriptionId}\ntransaction: ${txId}\nattempts: ${attempt}\nerror: ${error}`,
     dedupeKey: `webhook-terminal:${subscriptionId}`,
     throttleSec: 3600,
-  }).catch(() => {});
+  }).catch((e) => { logSwallowed('delivery', 'webhook-terminal-notify', e); });
 }
 
 /**

@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod';
+import { logSwallowed } from '../shared/log.ts';
 
 export const CONGRESS_PUSH_RECEIPT_VERSION = 1;
 
@@ -180,7 +181,7 @@ export const WEBHOOK_PUSH_RECEIPT_MAX_BYTES = 32_768;
 /** Release an unread subscriber webhook response body (Workers outbound connection budget). */
 export async function releaseSubscriberWebhookResponseBody(response: Response): Promise<void> {
   if (response.bodyUsed) return;
-  await response.body?.cancel().catch(() => {});
+  await response.body?.cancel().catch((e) => { logSwallowed('delivery', 'subscriber-response-body-release', e); });
 }
 
 /**
@@ -210,7 +211,7 @@ async function readBoundedBody(
       if (done) break;
       received += value.byteLength;
       if (received > WEBHOOK_PUSH_RECEIPT_MAX_BYTES) {
-        await reader.cancel().catch(() => {});
+        await reader.cancel().catch((e) => { logSwallowed('delivery', 'push-receipt-reader-cancel', e); });
         return { tooLarge: true };
       }
       text += decoder.decode(value, { stream: true });

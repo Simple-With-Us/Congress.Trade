@@ -28,6 +28,7 @@
 
 import { refreshSecrets, resolveSecrets, updateSecret } from '../secrets/infisical.ts';
 import type { Env } from '../shared/types.ts';
+import { logSwallowed } from '../shared/log.ts';
 
 export type SettingSource = 'app' | 'shared';
 
@@ -222,7 +223,9 @@ export function startSettingsRefresh(env: Env, intervalMs?: number): void {
   // Don't keep the process alive just for the settings refresh timer.
   try {
     (refreshTimer as unknown as { unref?: () => void }).unref?.();
-  } catch {}
+  } catch (e) {
+    logSwallowed('settings', 'refresh-timer-unref', e);
+  }
 }
 
 export function stopSettingsRefresh(): void {
