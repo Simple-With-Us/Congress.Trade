@@ -501,3 +501,47 @@ describe('shouldRetryFetchStatus (transient 403/404 handling)', () => {
     expect(shouldRetryFetchStatus(410, null, NOW)).toBe(false);
   });
 });
+
+describe('fetchFiling with a Mac fetcher page (GB-PUBLISHER 2026-12-15)', () => {
+  const ID = 'e67780bf-56e4-46f0-a81e-574a701dd539';
+  const SOURCE = 'https://efdsearch.senate.gov/search/view/ptr/' + ID + '/';
+  const PAGE = '<html><head><title>eFD: Print Periodic Transaction Report</title></head><body>'
+    + '<h1>Periodic Transaction Report for 10/26/2026</h1>'
+    + '<h2 class="filedReport">The Honorable Richard Blumenthal (Blumenthal, Richard)</h2>'
+    + '<h3>Transactions</h3><table><tr><th>#</th></tr></table></body></html>';
+
+  it('stores the staged eFD page as the raw original without a proxy download', async () => {
+    const { env, put, send } = envForFetch({ chamber: 'senate', sourceUrl: SOURCE });
+    const staged = new TextEncoder().encode(PAGE);
+    env.RAW_FILES.get = vi.fn(async (key: string) =>
+      key === 'intake/senate-page/S-' + ID ? { arrayBuffer: async () => staged.slice().buffer } : null);
+    const fetchMock = vi.fn(async () => { throw new TypeError('fetch failed'); });
+    vi.stubGlobal('fetch', fetchMock);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await fetchFiling(env, 'S-' + ID);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(put).toHaveBeenCalledWith('raw/S-' + ID, expect.any(Uint8Array), {
+      httpMetadata: { contentType: 'text/html; charset=utf-8' },
+    });
+    expect(new TextDecoder().decode(put.mock.calls[0]![1])).toBe(PAGE);
+    expect(send).toHaveBeenCalledWith({ type: 'filing.fetched', docId: 'S-' + ID });
+    log.mockRestore();
+  });
+
+  it('downloads through the source as before when no page is staged', async () => {
+    const { env, put } = envForFetch({ chamber: 'senate', sourceUrl: SOURCE });
+    env.RAW_FILES.get = vi.fn(async () => null);
+    const fetchMock = vi.fn(async () => new Response(PAGE, { status: 200, headers: { 'content-type': 'text/html' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchFiling(env, 'S-' + ID);
+
+    expect(fetchMock).toHaveBeenCalled();
+    expect(put).toHaveBeenCalledWith('raw/S-' + ID, expect.any(Uint8Array), {
+      httpMetadata: { contentType: 'text/html' },
+    });
+  });
+});
+

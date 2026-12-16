@@ -18,6 +18,16 @@ the scoped token read from intake_token_file (never logged).  Rows are
 marked seen only after the intake accepts them, so a failed delivery
 retries on the next run; the out/ file is written either way.
 
+Each NEW row also carries its report page (GB-PUBLISHER, 2026-12-15):
+after the search, the fetcher opens every new report URL in the same
+Chrome session and sends the page HTML as page_html (with its final URL as
+page_url).  Congress.Trade checks that it is the eFD report page for that
+row and stores it as the filing's official raw document, so a filing still
+gets read when the server's own download through the residential proxy
+fails.  A page that cannot be loaded or does not look like a report is
+simply left off; the row still goes out.  Rows with pages are POSTed in
+batches that stay under the intake's body cap.
+
 Every completed run (ok, blocked, or error) also POSTs a small run
 heartbeat to the app's /senate-fetcher-run endpoint (CT-2462), so the
 review queue shows fetcher runs separately from deliveries.  The
@@ -61,6 +71,8 @@ DEFAULTS = {
     "browser_launch": "persistent_context",
     "intake_url": "https://congress.trade/api/admin/senate-ptr-intake",
     "intake_token_file": "~/efd-fetcher/intake-token",
+    "fetch_report_pages": True,
+    "max_report_pages": 25,
 }
 B = DEFAULTS["base_url"]
 DEFAULT_SINCE = DEFAULTS["since_default"]
@@ -74,6 +86,12 @@ PEER_STATE_PATH = DEFAULTS["peer_state_path"]
 BROWSER_LAUNCH = DEFAULTS["browser_launch"]
 INTAKE_URL = DEFAULTS["intake_url"]
 INTAKE_TOKEN_FILE = DEFAULTS["intake_token_file"]
+FETCH_REPORT_PAGES = DEFAULTS["fetch_report_pages"]
+MAX_REPORT_PAGES = DEFAULTS["max_report_pages"]
+# Matches the intake's per-page cap (SENATE_INTAKE_PAGE_MAX_CHARS).
+PAGE_HTML_MAX_CHARS = 2_000_000
+# Each intake POST stays under this; the intake refuses bodies over 12M chars.
+INTAKE_BATCH_MAX_CHARS = 8_000_000
 
 
 def load_config():
@@ -119,6 +137,7 @@ def load_config():
     cfg["page_size"] = max(1, min(int(cfg["page_size"]), 100))
     cfg["max_pages"] = max(1, min(int(cfg["max_pages"]), 50))
     cfg["request_pause_seconds"] = max(1.0, float(cfg["request_pause_seconds"]))
+    cfg["max_report_pages"] = max(0, min(int(cfg["max_report_pages"]), 100))
     if cfg["browser_launch"] not in ("persistent_context", "background_cdp"):
         log("WARN browser_launch unknown; using default")
         cfg["browser_launch"] = DEFAULTS["browser_launch"]
@@ -315,6 +334,62 @@ def check_page_blocked(pg, step, status):
         title, content = "", ""
     if status == 403 or "Access Denied" in title or "Access Denied" in content[:2000]:
         raise Blocked(step, status, akamai_ref(content))
+
+
+def report_page_ok(content, is_paper):
+    """Cheap local check that a loaded page is an eFD report page.
+
+    The intake runs the authoritative check; this only avoids sending the
+    agreement wall, a deny page, or an oversize page.
+    """
+    if not content or len(content) > PAGE_HTML_MAX_CHARS:
+        return False
+    if "prohibition_agreement" in content or 'id="agreement_form"' in content:
+        return False
+    if "Access Denied" in content[:2000]:
+        return False
+    if is_paper:
+        return "efd-media-public.senate.gov" in content
+    return "Periodic Transaction Report" in content and "Transactions" in content
+
+
+def fetch_report_pages(pg, rows):
+    """Attach page_html / page_url to each row whose report page loads.
+
+    Runs in the same agreement-accepted Chrome session as the search, one
+    page at a time at the configured pace.  Never raises: a page that fails
+    is left off its row.  A deny (403 / Access Denied) stops the page
+    fetches for this run, the same no-hammering rule as the search.
+    """
+    got = 0
+    for r in rows:
+        url = r.get("report_url") or ""
+        if not url.startswith(B + "/search/view/"):
+            continue
+        pause()
+        try:
+            resp = pg.goto(url, timeout=30000)
+            status = resp.status if resp else None
+            try:
+                pg.wait_for_load_state("domcontentloaded", timeout=15000)
+            except TimeoutError:
+                pass
+            title, content = pg.title(), pg.content()
+        except Exception as e:
+            log(f"PAGE skip {url[-45:]}: {type(e).__name__}: {str(e)[:120]}")
+            continue
+        if status == 403 or "Access Denied" in title or "Access Denied" in content[:2000]:
+            log(f"PAGE BLOCKED status={status} akamai_ref={akamai_ref(content)}; "
+                "no more report pages this run")
+            break
+        if not report_page_ok(content, bool(r.get("is_paper"))):
+            log(f"PAGE skip {url[-45:]}: not a report page (status={status}, chars={len(content)})")
+            continue
+        r["page_html"] = content
+        r["page_url"] = pg.url
+        got += 1
+    log(f"PAGES fetched={got} of {len(rows)}")
+    return got
 
 
 FETCH_JS = """async ([start, len, since]) => {
@@ -517,6 +592,17 @@ def run(state):
                 if not batch or start >= int(data.get("recordsFiltered", data.get("recordsTotal", 0)) or 0):
                     break
                 pause()
+
+            if FETCH_REPORT_PAGES and MAX_REPORT_PAGES > 0:
+                seen = set(state["seen"])
+                wanted, urls = [], set()
+                for row in rows:
+                    u = row.get("report_url")
+                    if u and u not in seen and u not in urls:
+                        urls.add(u)
+                        wanted.append(row)
+                if wanted:
+                    fetch_report_pages(pg, wanted[:MAX_REPORT_PAGES])
         finally:
             if BROWSER_LAUNCH == "background_cdp":
                 _close_bg_browser(ctx)
@@ -572,6 +658,21 @@ def post_intake(payload):
         log("INTAKE FAIL response not ok")
         return None
     return body
+
+
+def intake_batches(rows):
+    """Split rows into POST batches whose JSON stays under INTAKE_BATCH_MAX_CHARS."""
+    batches, cur, size = [], [], 0
+    for r in rows:
+        n = len(json.dumps(r))
+        if cur and size + n > INTAKE_BATCH_MAX_CHARS:
+            batches.append(cur)
+            cur, size = [], 0
+        cur.append(r)
+        size += n
+    if cur:
+        batches.append(cur)
+    return batches
 
 
 def first_seen_count():
@@ -712,6 +813,7 @@ def proxy_route_healthy():
 def main():
     global B, DEFAULT_SINCE, PAGE_LEN, MAX_PAGES, PAUSE_S, HEADLESS, CHANNEL, HIDE_AUTOMATION
     global INTAKE_URL, INTAKE_TOKEN_FILE, PEER_STATE_PATH, BROWSER_LAUNCH
+    global FETCH_REPORT_PAGES, MAX_REPORT_PAGES
     os.makedirs(OUT, exist_ok=True)
     cfg = load_config()
     if not cfg["enabled"]:
@@ -722,6 +824,7 @@ def main():
     PAUSE_S, HEADLESS, CHANNEL = cfg["request_pause_seconds"], cfg["headless"], cfg["channel"]
     HIDE_AUTOMATION = cfg["hide_automation"]
     INTAKE_URL, INTAKE_TOKEN_FILE = cfg["intake_url"], cfg["intake_token_file"]
+    FETCH_REPORT_PAGES, MAX_REPORT_PAGES = cfg["fetch_report_pages"], cfg["max_report_pages"]
     PEER_STATE_PATH = cfg["peer_state_path"]
     BROWSER_LAUNCH = cfg["browser_launch"]
     if HIDE_AUTOMATION:
@@ -837,17 +940,23 @@ def main():
         payload = {"source": B, "fetched_at": ts.isoformat(timespec="seconds"),
                    "since": state["since"], "rows": new}
         path = os.path.join(OUT, ts.strftime("%Y%m%d-%H%M") + ".json")
+        # The out file keeps the rows small: page HTML is replaced by its size.
+        out_rows = [dict({k: v for k, v in r.items() if k != "page_html"},
+                         **({"page_html_chars": len(r["page_html"])} if "page_html" in r else {}))
+                    for r in new]
         with open(path, "w") as f:
-            json.dump(payload, f, indent=1)
+            json.dump({**payload, "rows": out_rows}, f, indent=1)
         if INTAKE_URL:
-            result = post_intake(payload)
-            if result is None:
-                intake_failed = True
-            else:
+            for batch in intake_batches(new):
+                result = post_intake({**payload, "rows": batch})
+                if result is None:
+                    intake_failed = True
+                    continue
                 log(f"INTAKE ok rows={result.get('received')} new={result.get('newCount')} "
-                    f"rejected={result.get('rejected')}")
-                seen.update(r["report_url"] for r in new)
-                stamp_first_seen(state, new, ts)
+                    f"rejected={result.get('rejected')} pages={result.get('pagesStaged', 0)} "
+                    f"pages_refused={sum((result.get('pagesRejected') or {}).values())}")
+                seen.update(r["report_url"] for r in batch)
+                stamp_first_seen(state, batch, ts)
         else:
             seen.update(r["report_url"] for r in new)
             stamp_first_seen(state, new, ts)

@@ -392,3 +392,60 @@ describe('GET /review-queue pipeline failures — one-pass totals and DLQ error 
     expect(body.totals.deadLetters).toBe(0);
   });
 });
+
+describe('POST /senate-ptr-intake report pages (GB-PUBLISHER 2026-12-15)', () => {
+  const ID = 'e67780bf-56e4-46f0-a81e-574a701dd539';
+  const ROW = {
+    first_name: 'Richard',
+    last_name: 'Blumenthal',
+    filer: 'Blumenthal, Richard (Senator)',
+    report_title: 'Periodic Transaction Report for 10/26/2026',
+    report_url: 'https://efdsearch.senate.gov/search/view/ptr/' + ID + '/',
+    date_received: '10/26/2026',
+    is_paper: false,
+  };
+  const PAGE = '<html><head><title>eFD: Print Periodic Transaction Report</title></head><body>'
+    + '<h1>Periodic Transaction Report for 10/26/2026</h1>'
+    + '<h2 class="filedReport">The Honorable Richard Blumenthal (Blumenthal, Richard)</h2>'
+    + '<h3>Transactions</h3><table><tr><th>#</th></tr></table></body></html>';
+  const WALL = '<form id="agreement_form"><input name="prohibition_agreement"></form>';
+
+  async function post(body: unknown) {
+    const db = makeReviewQueueTestDb(fixture());
+    const scoped = env(db, fakeKv()) as Env & { SENATE_INTAKE_TOKEN?: string };
+    scoped.SENATE_INTAKE_TOKEN = 'test-senate-intake-token';
+    return app.request('/senate-ptr-intake', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test-senate-intake-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }, scoped);
+  }
+
+  it('checks each page and still accepts rows whose page is refused or missing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const res = await post({
+      dryRun: true,
+      rows: [
+        { ...ROW, page_html: PAGE + ' '.repeat(1_200_000), page_url: ROW.report_url },
+        { ...ROW, report_url: ROW.report_url.replace(ID, ID.replace('e6', 'f7')), page_html: WALL },
+        { ...ROW, report_url: ROW.report_url.replace(ID, ID.replace('e6', 'a1')) },
+      ],
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as Record<string, unknown>;
+    expect(body).toMatchObject({ ok: true, dryRun: true, received: 3, converted: 3, pagesValid: 1, pagesRejected: { agreement_wall: 1 } });
+    warn.mockRestore();
+  });
+
+  it('accepts an old fetcher payload without pages unchanged', async () => {
+    const res = await post({ dryRun: true, rows: [ROW] });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, converted: 1, pagesValid: 0, pagesRejected: {} });
+  });
+
+  it('refuses a body over the intake size cap', async () => {
+    const res = await post({ dryRun: true, rows: [{ ...ROW, page_html: 'x'.repeat(12_100_000) }] });
+    expect(res.status).toBe(413);
+  });
+});
+

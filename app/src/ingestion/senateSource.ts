@@ -562,6 +562,10 @@ export interface EfdFetcherRow {
   is_paper?: boolean;
   /** The original DataTables row, when the fetcher preserved it. */
   raw?: string[];
+  /** The report page HTML as the fetcher's Chrome loaded it (see senateIntakePage.ts). */
+  page_html?: string;
+  /** The page's final URL in the fetcher's Chrome. */
+  page_url?: string;
 }
 
 function fetcherRowText(value: string | null | undefined): string {

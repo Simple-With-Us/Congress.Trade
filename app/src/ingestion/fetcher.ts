@@ -35,6 +35,7 @@ import {
 } from './senateSource.ts';
 import { isSenateRelayUnreachable, senateRelayAuthHeaders } from './senateRelayHealth.ts';
 import { isSenateEdgeBackoffActive, readSenateEdgeBackoff } from './senateEdgeDeny.ts';
+import { loadSenateIntakePage } from './senateIntakePage.ts';
 import { createDirectFirstFetch, createProxiedFetch, resolveResidentialProxyUrl } from '../shared/proxyFetch.ts';
 
 const UA = 'congress-feed/0.1 (+https://congress.trade)';
@@ -251,7 +252,48 @@ export async function fetchFiling(
     return;
   }
 
+  // Store the raw original and hand the filing to extraction.  Shared by the
+  // source download below and a report page the Mac fetcher delivered.
+  const persistRaw = async (rawBytes: Uint8Array, contentType: string): Promise<void> => {
+    const key = rawKeyFor(docId);
+    await lease?.assertOwned();
+    await env.RAW_FILES.put(key, rawBytes, {
+      httpMetadata: { contentType: contentType || 'application/octet-stream' },
+    });
+    await lease?.assertOwned();
+    // A publish can land while this fetch is in flight. The guarded UPDATE
+    // refuses to walk a published filing back to `fetched`;  when it matched
+    // no row, do not enqueue another extraction either (CT-2453).
+    const fetchedRes = await run(
+      env.DB,
+      `UPDATE filings
+          SET raw_object_key = ?, ingest_status = 'fetched', error = NULL
+        WHERE doc_id = ?
+          AND NOT (${alreadyPublishedPredicate('filings')})`,
+      [key, docId, ...PUBLISH_DECISION_ACTIONS],
+    );
+    if (fetchedRes?.meta?.changes === 0) {
+      console.warn(`fetcher: ${docId} already published; not enqueuing extraction`);
+      return;
+    }
+    await clearIngestFailureReviewQueueIfRecovered(env.DB, docId);
+
+    await lease?.assertOwned();
+    await env.INGEST_QUEUE.send({ type: 'filing.fetched', docId });
+  };
+
   try {
+    // A report page the Mac eFD fetcher already loaded in its own Chrome is
+    // the official eFD document; store it instead of downloading the same
+    // page again through the residential proxy, which may be down.
+    if (row.chamber === 'senate') {
+      const staged = await loadSenateIntakePage(env.RAW_FILES, docId, sourceUrl);
+      if (staged) {
+        console.log(`fetcher: ${docId} stored from the Mac fetcher's eFD page (no proxy download)`);
+        await persistRaw(staged, 'text/html; charset=utf-8');
+        return;
+      }
+    }
     const headers: Record<string, string> = {
       'user-agent': UA,
       accept:
@@ -397,7 +439,6 @@ export async function fetchFiling(
       throw new FilingTooLargeError(`filing exceeds ${MAX_RAW_FILING_BYTES} byte limit`);
     }
     if (!res.body) throw new Error('source response body is missing');
-    const key = rawKeyFor(docId);
 
     // Persist raw bytes verbatim; retain content-type so the classifier can use
     // it as a cheap signal without re-fetching.
@@ -461,30 +502,7 @@ export async function fetchFiling(
       rawBytes = retryBytes;
       contentType = retry.headers.get('content-type') ?? contentType;
     }
-    await lease?.assertOwned();
-    await env.RAW_FILES.put(key, rawBytes, {
-      httpMetadata: { contentType: contentType || 'application/octet-stream' },
-    });
-    await lease?.assertOwned();
-    // A publish can land while this fetch is in flight. The guarded UPDATE
-    // refuses to walk a published filing back to `fetched`;  when it matched
-    // no row, do not enqueue another extraction either (CT-2453).
-    const fetchedRes = await run(
-      env.DB,
-      `UPDATE filings
-          SET raw_object_key = ?, ingest_status = 'fetched', error = NULL
-        WHERE doc_id = ?
-          AND NOT (${alreadyPublishedPredicate('filings')})`,
-      [key, docId, ...PUBLISH_DECISION_ACTIONS],
-    );
-    if (fetchedRes?.meta?.changes === 0) {
-      console.warn(`fetcher: ${docId} already published; not enqueuing extraction`);
-      return;
-    }
-    await clearIngestFailureReviewQueueIfRecovered(env.DB, docId);
-
-    await lease?.assertOwned();
-    await env.INGEST_QUEUE.send({ type: 'filing.fetched', docId });
+    await persistRaw(rawBytes, contentType);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (err instanceof FilingTooLargeError || /filing exceeds \d+ byte limit/i.test(message)) {
