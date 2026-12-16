@@ -83,3 +83,36 @@ export function inject(source: string): string {
     .replaceAll('__CT_BENCHMARK_CATALOG__', JSON.stringify(benchmarkSelectableCatalog()))
     .replaceAll('__CT_APP_STORE_URL__', APP_STORE_URL);
 }
+/**
+ * Split the minified served payload into reviewable chunks: anchored at
+ * top-level function boundaries (position-independent anchors, so one change
+ * re-chunks nothing downstream) with a hard cap so no stored line exceeds
+ * SERVED_CHUNK_MAX. Splitting never changes bytes — chunks are JSON-encoded in
+ * the generated file, so even a mid-string split is safe; it only affects how
+ * the diff reads. Pure (no fs), so tests import it directly.
+ */
+export const SERVED_CHUNK_MAX = 1500;
+const SERVED_CHUNK_MIN = 120;
+export function chunkServedPayload(minified: string): string[] {
+  const anchorRe = /[;}]((?:async )?function [A-Za-z_$][\w$]*\s*\()/g;
+  const points: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = anchorRe.exec(minified)) !== null) points.push(m.index + 1);
+  points.sort((a, b) => a - b);
+  const anchored: string[] = [];
+  let prev = 0;
+  for (const p of points) {
+    if (p - prev >= SERVED_CHUNK_MIN) {
+      anchored.push(minified.slice(prev, p));
+      prev = p;
+    }
+  }
+  anchored.push(minified.slice(prev));
+  const chunks: string[] = [];
+  for (const c of anchored) {
+    for (let i = 0; i < c.length; i += SERVED_CHUNK_MAX) {
+      chunks.push(c.slice(i, i + SERVED_CHUNK_MAX));
+    }
+  }
+  return chunks.filter((c) => c.length > 0);
+}
