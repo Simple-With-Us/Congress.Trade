@@ -890,6 +890,40 @@ function setBanner(text, isErr) {
     b.textContent = text;
   }
 }
+/* CT-1625: console is the only client-side signal (Sentry off). Best-effort
+   enrichments (drawer extras, pricing proof) still degrade silently for the
+   USER, but the failure now leaves a tagged trace instead of vanishing.
+   Never log user input, URLs, or error text (messages can carry request
+   data): fixed labels plus the error class name only. Repeats of the same
+   failure are deduplicated for 5 minutes so a broken endpoint cannot flood
+   the console. */
+var __CLOG_ERROR_KINDS = { Error: 1, TypeError: 1, RangeError: 1, SyntaxError: 1, ReferenceError: 1, EvalError: 1, URIError: 1, AggregateError: 1, AbortError: 1, TimeoutError: 1 };
+var __CLOG_EVENTS = {
+  benchmark: { 'history-reload-after-pause': 1, 'history-reload-after-run-all': 1 },
+  pricing: { 'proof-line-refresh': 1 },
+  'trade-drawer': { 'company-section-lazy-load': 1, 'performance-line-lazy-load': 1, 'filing-links-refresh': 1 }
+};
+var __CLOG_MAX_KEYS = 200;
+var __clogSeen = {};
+function cLogWarn(component, operation, err) {
+  try {
+    var componentEvents = __CLOG_EVENTS[component];
+    var componentLabel = componentEvents ? component : 'unknown';
+    var operationLabel = componentEvents && componentEvents[operation] ? operation : 'unknown';
+    var key = JSON.stringify([component, operation]);
+    var now = Date.now();
+    var seen = __clogSeen[key];
+    if (seen && now - seen.at < 5 * 60 * 1000) return;
+    if (!seen) {
+      var keys = Object.keys(__clogSeen);
+      if (keys.length >= __CLOG_MAX_KEYS) delete __clogSeen[keys[0]];
+    }
+    __clogSeen[key] = { at: now };
+    // Closed enum only: a forged class name (even identifier-shaped) is 'Error'.
+    var kind = err && err.name && __CLOG_ERROR_KINDS[String(err.name)] ? String(err.name) : 'Error';
+    console.warn(JSON.stringify({ ts: new Date(now).toISOString(), level: 'warn', component: componentLabel, event: operationLabel, errorKind: kind }));
+  } catch (e2) {}
+}
 function stateRow(cols, text) {
   return '<tr><td class="state" colspan="' + cols + '">' + esc(text) + '</td></tr>';
 }
@@ -6559,7 +6593,7 @@ async function runChamberBenchmark(chamber, options) {
     return { status: 'completed', runId: completedRun.run && completedRun.run.id, reusedCells: reusedCells, reusedBillableCells: Number(started.reusedBillableCells || 0), callsNeedingReservation: callsNeedingReservation };
   } catch (error) {
     var stoppedMessage = label + ' benchmark paused: ' + error.message + '. Completed readings remain saved; select this run and Resume to continue.';
-    await loadBenchmarkHistory(selectedChamber).catch(function() {});
+    await loadBenchmarkHistory(selectedChamber).catch(function (e) { cLogWarn('benchmark', 'history-reload-after-pause', e); });
     if (msg) { msg.style.color = 'var(--neg)'; msg.textContent = stoppedMessage; }
     return { status: 'stopped', message: error.message };
   } finally {
@@ -6602,7 +6636,7 @@ async function runAllBenchmarks() {
     }
   }
   benchmarkState.chamber = originalChamber;
-  await loadBenchmarkHistory(originalChamber).catch(function() {});
+  await loadBenchmarkHistory(originalChamber).catch(function (e) { cLogWarn('benchmark', 'history-reload-after-run-all', e); });
   if (msg) {
     msg.style.color = summaries.length === 3 ? 'var(--pos)' : 'var(--warn)';
     msg.textContent = 'Run-all complete: ' + summaries.join(' · ');
@@ -9439,7 +9473,7 @@ function openTrade(row) {
     aGet('ticker/' + encodeURIComponent(displayTicker)).then(function (d) {
       var cEl = el('tradeCompany');
       if (cEl && d && d.ref) cEl.innerHTML = companySectionHtml(d.ref);
-    }).catch(function () {});
+    }).catch(function (e) { cLogWarn('trade-drawer', 'company-section-lazy-load', e); });
   }
   // Lazy-load the performance line (FMP-gated; "—"/note when unavailable).
   // No resolved ticker means no Performance section was rendered at all, so
@@ -9447,7 +9481,7 @@ function openTrade(row) {
   if (row.id && hasTicker && !row.isOption) {
     aGet('performance/' + encodeURIComponent(row.id)).then(function (d) {
       var pEl = el('tradePerf'); if (pEl) pEl.innerHTML = perfLineHtml(d, row.type);
-    }).catch(function () {});
+    }).catch(function (e) { cLogWarn('trade-drawer', 'performance-line-lazy-load', e); });
   }
   loadTradeFilingLinks(row);
 }
@@ -9492,7 +9526,7 @@ function loadTradeFilingLinks(row) {
       var html = tradeFilingLinksHtml(row, d.filing);
       if (html !== initial) target.innerHTML = html;
     })
-    .catch(function () {});
+    .catch(function (e) { cLogWarn('trade-drawer', 'filing-links-refresh', e); });
 }
 /* Rebuild a document link from its docId (H-YYYY-NNNN, S-NNNN, or numeric PTR ID) */
 function reconstructFilingUrl(docId) {
@@ -9931,7 +9965,7 @@ function openPricing(intent) {
   setPricingProof();
   fetchLatencySummary().then(function () {
     if (el('pricingOverlay').classList.contains('open')) setPricingProof();
-  }).catch(function () {});
+  }).catch(function (e) { cLogWarn('pricing', 'proof-line-refresh', e); });
   selectPlan(selectedPlan);
   /* /pricing redirects to ?pricing=1, which opens this modal from openDeepLink
      after the trades fetch — often BEFORE /auth/me.  Default ME.billing is

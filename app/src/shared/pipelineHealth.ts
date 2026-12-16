@@ -6,7 +6,9 @@
  */
 
 import type { Env } from './types.ts';
-import { OGE_TEXT_UNREADABLE_DECISION_ACTION } from './ingestionDecisions.ts';
+import {
+  OGE_TEXT_UNREADABLE_DECISION_ACTION } from './ingestionDecisions.ts';
+import { logSwallowed } from './log.ts';
 import { all, get } from './db.ts';
 import { getLastPollAt } from './config.ts';
 import {
@@ -1600,12 +1602,16 @@ export async function checkPipelineHealth(
     // securities_ref.latest_price_date is indexed (migration 0043); scanning price_eod (1.4M rows) for MAX(date) is not.
     const res = await get<{ d: string | null }>(env.DB, 'SELECT MAX(latest_price_date) AS d FROM securities_ref');
     priceEodLatestDate = res?.d ?? null;
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'price-eod-latest-date-probe', e);
+  }
 
   try {
     const res = await get<{ d: string | null }>(env.DB, 'SELECT MAX(date) AS d FROM spx_eod');
     spxEodLatestDate = res?.d ?? null;
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'spx-eod-latest-date-probe', e);
+  }
 
   // 2026-09-21: filing skips in last 24h. Almost always app error (corrupt
   // parse, OCR failure, vision model dead-letter). Real blank filings are
@@ -1657,9 +1663,13 @@ export async function checkPipelineHealth(
           [OGE_TEXT_UNREADABLE_DECISION_ACTION, iso24hAgo],
         );
         unreadableExecutiveDocIds = rows.map((r) => r.doc_id ?? '').filter((id) => id.length > 0);
-      } catch {}
+      } catch (e) {
+    logSwallowed('pipeline-health', 'unreadable-executive-doc-ids-query', e);
+  }
     }
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'unreadable-executive-block', e);
+  }
 
   // 2026-09-21: FMP-family latency. Two parts: trade_provider_observations
   // gives us the per-provider last-observation age (the latency scoreboard
@@ -1702,7 +1712,9 @@ export async function checkPipelineHealth(
       http429s24h: null, // populated below from KV
       byProvider,
     };
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'provider-freshness-assembly', e);
+  }
 
   // 2026-09-21: count 24h 429s across both FMP latency slots. Cheaper to read
   // than to maintain a separate counter on every probe — keys auto-expire
@@ -1735,7 +1747,9 @@ export async function checkPipelineHealth(
       if (Number.isFinite(n) && n > 0) total += n;
     }
     if (fmpLatency) fmpLatency.http429s24h = total;
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'fmp-latency-429-count-from-kv', e);
+  }
 
   if (fmpLatency) {
     try {
@@ -1762,7 +1776,9 @@ export async function checkPipelineHealth(
       outboxPending = Number(res.n ?? 0);
       outboxOldestAt = res.oldest ?? null;
     }
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'ingestion-outbox-pending-probe', e);
+  }
 
   try {
     const res = await get<{ n: number; fresh: number; active: number }>(
@@ -1785,12 +1801,16 @@ export async function checkPipelineHealth(
       outboxFailedActive = Number(res.active ?? 0);
       outboxFailedFresh = Number(res.fresh ?? 0);
     }
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'ingestion-outbox-failed-probe', e);
+  }
 
   let outboxFailedIdentity: FailedIngestionOutboxIdentity | null = null;
   try {
     outboxFailedIdentity = await buildFailedIngestionOutboxIdentity(env.DB, outboxFailed);
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'ingestion-outbox-identity-build', e);
+  }
 
   try {
     const rows = await all<{
@@ -1813,7 +1833,9 @@ export async function checkPipelineHealth(
     }
     outboxFailedParked = parked;
     outboxFailedNonRetryable = nonRetryable;
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'ingestion-outbox-parked-retryable-breakdown', e);
+  }
 
   try {
     cronTickOverrun = await readCronTickOverrun(env);
@@ -1832,7 +1854,9 @@ export async function checkPipelineHealth(
       deliveryParked = Number(res.parked ?? 0);
       deliveryQuarantined = Number(res.quarantined ?? 0);
     }
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'delivery-quarantine-count-probe', e);
+  }
 
   try {
     const res = await get<{ attempts: number; ok_count: number; last_success: string | null }>(
@@ -1845,7 +1869,9 @@ export async function checkPipelineHealth(
       extractionOk24h = Number(res.ok_count ?? 0);
       lastExtractionSuccessAt = res.last_success ?? null;
     }
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'last-extraction-success-probe', e);
+  }
 
   try {
     const res = await get<{ n: number }>(
@@ -1855,7 +1881,9 @@ export async function checkPipelineHealth(
       [iso24hAgo],
     );
     if (res) localWorkerActivity24h = Number(res.n ?? 0);
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'local-worker-activity-probe', e);
+  }
 
   try {
     reviewQueue = await countReviewQueueBuckets(env);
@@ -1865,7 +1893,9 @@ export async function checkPipelineHealth(
       reviewSuppressed = reviewQueue.suppressed;
       reviewTerminal = reviewQueue.terminal;
     }
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'review-queue-totals-probe', e);
+  }
 
   try {
     const res = await get<{ halt_reason: string; sample_errors: string | null }>(
@@ -1876,7 +1906,9 @@ export async function checkPipelineHealth(
       res?.halt_reason ?? null,
       res?.sample_errors ?? null,
     );
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'extraction-error-sample-probe', e);
+  }
 
   try {
     const res = await get<{ created_at: string }>(
@@ -1884,7 +1916,9 @@ export async function checkPipelineHealth(
       'SELECT created_at FROM transactions WHERE cursor_seq = (SELECT MAX(cursor_seq) FROM transactions)',
     );
     latestTxCreatedAt = res?.created_at ?? null;
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'latest-transaction-probe', e);
+  }
 
   try {
     const res = await get<{ n: number }>(
@@ -1892,7 +1926,9 @@ export async function checkPipelineHealth(
       "SELECT COUNT(*) AS n FROM review_queue WHERE resolved = 1 AND resolution_kind IS NULL",
     );
     if (res) dishonestResolutionCount = Number(res.n ?? 0);
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'dishonest-resolution-count-probe', e);
+  }
 
   try {
     const res = await get<{ n: number }>(
@@ -1906,7 +1942,9 @@ export async function checkPipelineHealth(
           )`,
     );
     if (res) orphanedNeedsReviewCount = Number(res.n ?? 0);
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'orphaned-needs-review-count-probe', e);
+  }
 
   try {
     // Mirrors autonomySweeps.ts's own eligibility windows (24h ceiling for
@@ -1943,7 +1981,9 @@ export async function checkPipelineHealth(
           AND EXISTS (SELECT 1 FROM review_queue rq WHERE rq.doc_id = f.doc_id AND rq.resolved = 1)`,
     );
     strandedFilings += Number(desync?.n ?? 0);
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'stranded-filings-probe', e);
+  }
 
   // Poll liveness: last attempt/success per chamber from source_attempts.
   // Executive additionally max'es with the KV last_poll:oge checkpoint
@@ -1975,11 +2015,15 @@ export async function checkPipelineHealth(
     let ogeLastPollIso: string | null = null;
     try {
       ogeDisabled = !(await ogeWatchEnabled(env));
-    } catch {}
+    } catch (e) {
+    logSwallowed('pipeline-health', 'oge-watch-enabled-probe', e);
+  }
     try {
       const d = await getLastPollAt(env, 'oge');
       ogeLastPollIso = d ? d.toISOString() : null;
-    } catch {}
+    } catch (e) {
+    logSwallowed('pipeline-health', 'oge-last-poll-probe', e);
+  }
     pollSources = (['house', 'senate', 'executive'] as const).map((source) => {
       const row = bySource.get(source);
       let lastSuccessAt = row?.last_success ?? null;
@@ -1996,7 +2040,9 @@ export async function checkPipelineHealth(
         ...(source === 'senate' && senateEdgeBackoffSignal ? { edgeBackoff: senateEdgeBackoffSignal } : {}),
       };
     });
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'poll-source-last-success-assembly', e);
+  }
 
   if (pollSources) {
     try {
@@ -2030,10 +2076,14 @@ export async function checkPipelineHealth(
     let authRejectedIds = new Set<string>();
     try {
       configExpectedIds = await configExpectedLatencyProviderIds(env);
-    } catch {}
+    } catch (e) {
+    logSwallowed('pipeline-health', 'config-expected-latency-providers-probe', e);
+  }
     try {
       authRejectedIds = await latencyProvidersWithRejectedCredentials(env);
-    } catch {}
+    } catch (e) {
+    logSwallowed('pipeline-health', 'rejected-credential-latency-providers-probe', e);
+  }
     const collected: NonNullable<PipelineSignals['latencyProviders']> = rows
       .filter((r) => r.provider && r.last_observed)
       .map((r) => ({
@@ -2057,7 +2107,9 @@ export async function checkPipelineHealth(
       }
     }
     latencyProviders = collected;
-  } catch {}
+  } catch (e) {
+    logSwallowed('pipeline-health', 'latency-provider-assembly', e);
+  }
 
   let senateRelay: PipelineSignals['senateRelay'] = {
     configured: Boolean(env.SENATE_RELAY_URL?.trim()),
