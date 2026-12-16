@@ -19,6 +19,7 @@ import { DASHBOARD_CSS_SERVED, DASHBOARD_CSS_VERSION } from './dashboardStyles.t
 import { DASHBOARD_APP_JS_SERVED, DASHBOARD_APP_JS_VERSION } from './dashboardClient.ts';
 import { TOS_HTML, PRIVACY_HTML } from './legalHtml.ts';
 import { getLogoDisplay } from '../shared/settings.ts';
+import { renderJsonLd } from './jsonLd.ts';
 import {
   APPLE_TOUCH_ICON_PNG,
   BRAND_LOGO_DARK_PNG,
@@ -299,6 +300,7 @@ async function renderDashboard(env: Env, requestUrl: string): Promise<string> {
   const logoDisplay = await getLogoDisplay(env);
   let memberDisplayName: string | null = null;
   let memberDistrict: string | null = null;
+  let memberId: string | null = null;
   let tickerResolved = false;
   let tradeSummary: Awaited<ReturnType<typeof lookupTradeShareSummary>> = null;
   try {
@@ -310,6 +312,8 @@ async function renderDashboard(env: Env, requestUrl: string): Promise<string> {
       const identity = await lookupMemberShareIdentity(env, member);
       memberDisplayName = identity.displayName;
       memberDistrict = identity.district;
+      // CT-1636: the Person JSON-LD block reuses the DB-confirmed bioguide id.
+      if (memberDisplayName) memberId = member;
     }
     // resolveOgMeta gives a RESOLVED member priority over ticker, so the
     // ticker lookup is only wasted work when member is both present and
@@ -333,7 +337,12 @@ async function renderDashboard(env: Env, requestUrl: string): Promise<string> {
   });
   let html = DASHBOARD_HTML
     .split('%LOGO_DISPLAY%').join(logoDisplay)
-    .split('%GA_SCRIPT%').join(telemetryScripts(env));
+    .split('%GA_SCRIPT%').join(telemetryScripts(env))
+    .split('%JSON_LD%').join(renderJsonLd(requestUrl, {
+      memberDisplayName,
+      memberDistrict,
+      memberBioguideId: memberId,
+    }));
   html = applyOgMeta(html, og);
   return html;
 }
