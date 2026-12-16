@@ -29,6 +29,7 @@
 
 import type { Env } from '../shared/types.ts';
 import { all, batch, run, type SqlParam } from '../shared/db.ts';
+import { logSwallowed } from '../shared/log.ts';
 import { resolveSecrets } from '../secrets/infisical.ts';
 import { marketSessionAt } from '../shared/marketSession.ts';
 import {
@@ -274,7 +275,7 @@ export async function scheduleMissingLatencyPriceSnapshots(
            (trade_hash, ticker, provider, event, due_at, created_at, confidence, due_at_uncertainty_sec, time_provenance)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [row.trade_hash, ticker, row.provider, plan.event, plan.dueAt, createdAt, plan.confidence, plan.uncertaintySec, plan.timeProvenance],
-      ).catch(() => {});
+      ).catch((err) => { logSwallowed('latency-snapshots', 'missing-snapshot-insert', err); });
       scheduled++;
     }
   }
@@ -316,7 +317,7 @@ export async function scheduleCtPublishSnapshot(
        (trade_hash, ticker, provider, event, due_at, created_at, confidence, due_at_uncertainty_sec, time_provenance)
      VALUES (?, ?, ?, 'ct_publish', ?, ?, 'exact', 0, 'observed')`,
     [row.trade_hash, ticker, row.provider, row.congress_first_seen_at, createdAtIso],
-  ).catch(() => {});
+  ).catch((err) => { logSwallowed('latency-snapshots', 'inline-ct-publish-insert', err); });
 }
 
 interface DueRow {

@@ -516,6 +516,40 @@ describe('scheduleMissingLatencyPriceSnapshots — interaction with inline ct_pu
     expect(events.filter((e) => e === 'ct_publish')).toHaveLength(1);
   });
 
+  it('logs rejected inline and backfill inserts without changing their results', async () => {
+    const seenAt = '2026-08-16T15:00:00.000Z';
+    db.prepare(
+      `INSERT INTO trade_latency_candidates
+         (trade_hash, doc_id, provider, chamber, congress_first_seen_at, provider_first_seen_at,
+          status, attempts, created_at, updated_at, ticker)
+       VALUES ('h-rejected', 'doc-1', 'fmp', 'house', ?, '2026-08-16T15:10:00.000Z',
+               'matched', 1, ?, ?, 'AAPL')`,
+    ).run(seenAt, seenAt, seenAt);
+    db.prepare(
+      `CREATE TRIGGER reject_snapshot_insert BEFORE INSERT ON latency_price_snapshots
+       BEGIN SELECT RAISE(ABORT, 'private snapshot detail'); END`,
+    ).run();
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(scheduleCtPublishSnapshot(
+        env,
+        { trade_hash: 'h-rejected', ticker: 'AAPL', provider: 'fmp', congress_first_seen_at: seenAt },
+        seenAt,
+      )).resolves.toBeUndefined();
+      await expect(scheduleMissingLatencyPriceSnapshots(env, new Date(seenAt))).resolves.toEqual({ scheduled: 11 });
+      expect(db.prepare('SELECT trade_hash FROM latency_price_snapshots').all()).toEqual([]);
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      expect(lines.map((line) => JSON.parse(line))).toMatchObject([
+        { level: 'warn', component: 'latency-snapshots', event: 'inline-ct-publish-insert', errorKind: 'Error' },
+        { level: 'warn', component: 'latency-snapshots', event: 'missing-snapshot-insert', errorKind: 'Error' },
+      ]);
+      expect(lines.join('\n')).not.toContain('private snapshot detail');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('does not schedule ct_publish for options or event contracts', async () => {
     await scheduleCtPublishSnapshot(
       env,

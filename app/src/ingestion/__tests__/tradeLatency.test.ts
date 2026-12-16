@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { probeScheduleConfigFromEnv } from '../probeSchedule.ts';
 import {
   generateTradeHash,
@@ -1297,7 +1297,7 @@ describe('tradeLatency', () => {
   });
 
   describe('repairProviderObservationHashes', () => {
-    function repairEnv(rows: Array<Record<string, unknown>>) {
+    function repairEnv(rows: Array<Record<string, unknown>>, rejectWrites = false) {
       const updates: Array<{ sql: string; params: unknown[] }> = [];
       return {
         env: {
@@ -1317,6 +1317,7 @@ describe('tradeLatency', () => {
                 },
                 async run() {
                   updates.push({ sql, params: this.params });
+                  if (rejectWrites) throw new Error('private observation detail');
                   return { success: true, meta: { changes: 1 } };
                 },
               };
@@ -1353,6 +1354,33 @@ describe('tradeLatency', () => {
       expect(updates[0]!.sql).not.toMatch(/first_observed_at/);
       expect(updates[0]!.params[0]).toBe('mcguire_PANW_2026-07-31_sell');
       expect(updates[0]!.params[1]).toBe('John McGuire');
+    });
+
+    it('logs a rejected duplicate delete without changing the repair result', async () => {
+      const { env, updates } = repairEnv([
+        {
+          provider: 'fmp', chamber: 'house', provider_key: '20035180', trade_hash: '_PANW_2026-07-31_sell',
+          payload: JSON.stringify({
+            symbol: 'PANW', transactionDate: '2026-07-31', firstName: 'John', lastName: 'McGuire',
+            office: 'John McGuire', type: 'Sale',
+          }),
+        },
+      ], true);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await expect(repairProviderObservationHashes(env, 10)).resolves.toEqual({
+          scanned: 1, repaired: 0, dropped: 1, unresolved: 0,
+        });
+        expect(updates.map(({ sql }) => sql.split(' ')[0])).toEqual(['UPDATE', 'DELETE']);
+        expect(warn).toHaveBeenCalledOnce();
+        const line = String(warn.mock.calls[0][0]);
+        expect(JSON.parse(line)).toMatchObject({
+          level: 'warn', component: 'trade-latency', event: 'duplicate-observation-delete', errorKind: 'Error',
+        });
+        expect(line).not.toContain('private observation detail');
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it('leaves a row alone when the payload still yields no filer', async () => {

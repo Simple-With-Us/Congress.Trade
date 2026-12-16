@@ -19,10 +19,10 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { logEvent } from '../shared/log.ts';
 
-// Measured after the ingestion fetch/browser conversion batch. Only ever move these DOWN.
+// Measured after the ingestion DB write conversion batch. Only ever move these DOWN.
 const BASELINE = {
   backendEmptyCatch: 19,
-  backendEmptyPromiseCatch: 12,
+  backendEmptyPromiseCatch: 9,
   clientEmptyCatch: 46,
   clientEmptyPromiseCatch: 0,
   documentEmptyPromiseCatch: 1, // boot script's documented non-fatal SW registration
