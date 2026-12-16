@@ -986,8 +986,8 @@ function amountTier(min, max) {
   if (basis <= 15000) return { tier: 2, label: 'Up to $15k', title: 'Trade size bracket: up to $15k' };
   if (basis <= 50000) return { tier: 3, label: '$15k-$50k', title: 'Trade size bracket: $15k-$50k' };
   if (basis <= 250000) return { tier: 4, label: '$50k-$250k', title: 'Trade size bracket: $50k-$250k' };
-  if (basis <= 1000000) return { tier: 5, label: '$250k-$1M', title: 'Trade size bracket: $250k-$1M' };
-  return { tier: 6, label: 'Over $1M', title: 'Trade size bracket: over $1M' };
+  if (basis <= 1000000) return { tier: 5, label: '$250k-$1m', title: 'Trade size bracket: $250k-$1m' };
+  return { tier: 6, label: 'Over $1m', title: 'Trade size bracket: over $1m' };
 }
 function amountBarsHtml(tier) {
   var bars = '';
