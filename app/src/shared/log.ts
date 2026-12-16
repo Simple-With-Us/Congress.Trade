@@ -63,7 +63,7 @@ const ERROR_KINDS: ReadonlySet<string> = new Set([
   'TimeoutError',
 ]);
 
-/** Fixed component/event labels emitted by this batch. Dynamic caller input
+/** Fixed component/event labels for structured logging. Dynamic caller input
  *  reduces to unknown/unknown instead of reaching a log line. */
 const FIXED_EVENTS: Readonly<Record<string, ReadonlySet<string>>> = {
   'pipeline-health': new Set([
@@ -99,6 +99,49 @@ const FIXED_EVENTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'usage-telemetry-outbox-count-marker-write',
     'usage-telemetry-r2-expiry-sweep',
     'usage-telemetry-r2-listing',
+  ]),
+  'admin': new Set([
+    'migration-statement-run',
+  ]),
+  'auth': new Set([
+    'referer-origin-parse',
+    'referer-origin-parse-2',
+    'referer-origin-parse-3',
+  ]),
+  'autonomy-sweeps': new Set([
+    'auto-recover-attempt-count-probe',
+    'auto-recover-attempt-marker-read',
+    'auto-recover-attempt-marker-read-2',
+    'auto-recover-attempt-marker-write',
+    'auto-recover-episode-read',
+    'auto-recover-marker-clear',
+    'liveness-alarm-episode-read',
+  ]),
+  'delivery': new Set([
+    'push-receipt-reader-cancel',
+    'sse-lease-release',
+    'sse-lease-sweep',
+    'sse-writer-abort',
+    'subscriber-response-body-release',
+    'target-parked-overflow-notify',
+    'webhook-terminal-notify',
+  ]),
+  'senate-paper-media': new Set([
+    'media-batch',
+    'media-download-attempt',
+    'media-download-attempt-2',
+  ]),
+  'settings': new Set([
+    'logo-display-read',
+    'logo-display-write',
+    'refresh-timer-unref',
+  ]),
+  'worker-boot': new Set([
+    'boot-listener-start',
+    'env-file-parse',
+    'sentry-flush-on-error',
+    'uncaughtexception-capture',
+    'unhandledrejection-capture',
   ]),
 };
 
