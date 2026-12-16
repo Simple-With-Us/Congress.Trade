@@ -92,6 +92,11 @@ import {
   senateFilingFromFetcherRow,
   type SenateFiling,
 } from '../ingestion/senateSource.ts';
+import {
+  type SenateIntakePageItem,
+  stageSenateIntakePages,
+  validateSenateIntakePage,
+} from '../ingestion/senateIntakePage.ts';
 import { extractParsed } from '../extraction/orchestrator.ts';
 import {
   normalize,
@@ -2986,6 +2991,12 @@ export const EnrichmentUnavailableBodySchema = z.object({
 }).strict();
 export type EnrichmentUnavailableBody = z.infer<typeof EnrichmentUnavailableBodySchema>;
 
+/**
+ * Largest /senate-ptr-intake body.  The Mac fetcher batches rows that carry
+ * report pages so each POST stays under this.
+ */
+export const SENATE_INTAKE_BODY_MAX_CHARS = 12_000_000;
+
 const SenatePtrIntakeRowSchema = z.object({
   first_name: z.string().nullable().optional(),
   last_name: z.string().nullable().optional(),
@@ -2995,6 +3006,11 @@ const SenatePtrIntakeRowSchema = z.object({
   date_received: z.string().nullable().optional(),
   is_paper: z.boolean().optional(),
   raw: z.array(z.string()).optional(),
+  // The report page as the Mac fetcher's Chrome loaded it (GB-PUBLISHER,
+  // 2026-12-15).  Size and content are checked by validateSenateIntakePage,
+  // not here, so one bad page never rejects the whole delivery.
+  page_html: z.string().optional(),
+  page_url: z.string().max(2048).optional(),
 });
 
 export const SenatePtrIntakeBodySchema = z.object({
@@ -7027,9 +7043,10 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
     } catch {
       return c.json({ error: 'invalid request body' }, 400);
     }
-    // Size ceiling before JSON.parse: a capped 500-row fetcher file is well
-    // under this; anything larger is not a fetcher file.
-    if (raw.length > 1_000_000) {
+    // Size ceiling before JSON.parse.  Rows alone stay well under 1 MB; the
+    // fetcher's report pages (page_html, each capped at
+    // SENATE_INTAKE_PAGE_MAX_CHARS) ride in batches it keeps under this.
+    if (raw.length > SENATE_INTAKE_BODY_MAX_CHARS) {
       return c.json({ error: 'request body too large' }, 413);
     }
     let json: unknown = {};
@@ -7043,11 +7060,27 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       return c.json({ error: 'invalid request body', issues: parsed.error.flatten() }, 400);
     }
     const body = parsed.data;
-    const filings = body.rows
-      .map((row) => senateFilingFromFetcherRow(row))
-      .filter((f): f is SenateFiling => f !== null);
+    const pairs = body.rows
+      .map((row) => ({ row, filing: senateFilingFromFetcherRow(row) }))
+      .filter((p): p is { row: typeof p.row; filing: SenateFiling } => p.filing !== null);
+    const filings = pairs.map((p) => p.filing);
     const converted = filings.length;
     const rejected = body.rows.length - converted;
+    // Report pages the fetcher sent with its rows: keep only the ones that
+    // are this filing's official eFD page.
+    const pageItems: SenateIntakePageItem[] = [];
+    const pagesRejected: Record<string, number> = {};
+    for (const { row, filing } of pairs) {
+      if (row.page_html === undefined) continue;
+      const verdict = validateSenateIntakePage(row.page_html, filing, row.page_url);
+      if (verdict.ok) {
+        pageItems.push({ filing, html: row.page_html });
+      } else {
+        const reason = verdict.reason ?? 'invalid';
+        pagesRejected[reason] = (pagesRejected[reason] ?? 0) + 1;
+        console.warn(`senate-ptr-intake: page for ${filing.pipelineDocId} refused (${reason})`);
+      }
+    }
     if (body.dryRun === true) {
       await recordSenateIntake(c.env, {
         receivedAt: new Date().toISOString(),
@@ -7064,9 +7097,13 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
         converted,
         rejected,
         docIds: filings.map((f) => f.pipelineDocId),
+        pagesValid: pageItems.length,
+        pagesRejected,
       });
     }
     try {
+      // Stage pages before enqueueing, so the first fetch attempt finds them.
+      const pagesStaged = await stageSenateIntakePages(c.env.RAW_FILES, pageItems);
       const result = await ingestSenateFilings(c.env, filings, new Date());
       await recordSenateIntake(c.env, {
         receivedAt: new Date().toISOString(),
@@ -7083,6 +7120,8 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
         rejected,
         newCount: result.count,
         insertedDocIds: result.inserted.map((f) => f.docId),
+        pagesStaged,
+        pagesRejected,
       });
     } catch (err) {
       // The relay did call in — record that before answering, so a
