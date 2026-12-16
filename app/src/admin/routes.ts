@@ -347,7 +347,6 @@ import {
   listGrantedAdmins,
   normalizeAdminEmail,
 } from './adminAccess.ts';
-import { logSwallowed } from '../shared/log.ts';
 
 // Optional secrets/vars; not declared on Env (frozen). Read defensively.
 type EnvWithAdmin = Env & {
@@ -12211,14 +12210,49 @@ async function recordScanReaderResult(
     return c.json({ ok: true, scanned: rows.length, updated });
   });
 
+  const backfillFmpDumpItemSchema = z
+    .object({
+      doc_id: z.string().optional(),
+      link: z.string().optional(),
+      disclosureDate: z.string().optional(),
+      filed_date: z.string().optional(),
+      firstName: z.string().optional(),
+      lastName: z.string().optional(),
+    })
+    .passthrough();
+  const backfillFmpDumpsSchema = z.object({
+    chamber: z.string().min(1),
+    data: z.array(backfillFmpDumpItemSchema),
+  });
+  const backfillMassiveTickersSchema = z.array(
+    z
+      .object({
+        ticker: z.string().min(1),
+        name: z.string().min(1),
+      })
+      .passthrough()
+  );
+  const backfillObservationsSchema = z.array(
+    z
+      .object({
+        provider: z.string().min(1),
+        chamber: z.string().min(1),
+        provider_key: z.string().min(1),
+        first_observed_at: z.string().optional(),
+        last_observed_at: z.string().optional(),
+        source_url: z.string().optional(),
+        filed_date: z.string().optional(),
+        filer_name: z.string().optional(),
+        payload: z.unknown().optional(),
+      })
+      .passthrough()
+  );
+
   // --- POST /backfill-fmp-dumps ---------------------------------------------
   r.post('/backfill-fmp-dumps', async (c) => {
-    let body: any = {};
-    try { body = await c.req.json(); } catch (e) {
-    logSwallowed('admin', 'backfill-fmp-dumps-body-parse', e);
-  }
-    const { chamber, data } = body;
-    if (!chamber || !Array.isArray(data)) return c.json({ error: 'invalid payload' }, 400);
+    const parsed = backfillFmpDumpsSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.json({ error: 'invalid payload' }, 400);
+    const { chamber, data } = parsed.data;
 
     let inserted = 0;
     for (const item of data) {
@@ -12254,11 +12288,11 @@ async function recordScanReaderResult(
 
   // --- POST /backfill-massive-tickers ---------------------------------------
   r.post('/backfill-massive-tickers', async (c) => {
-    let data: any[] = [];
-    try { data = await c.req.json(); } catch (e) {
-    logSwallowed('admin', 'backfill-massive-tickers-body-parse', e);
-  }
-    if (!Array.isArray(data)) return c.json({ error: 'invalid payload' }, 400);
+    const parsed = backfillMassiveTickersSchema.safeParse(
+      await c.req.json().catch(() => undefined)
+    );
+    if (!parsed.success) return c.json({ error: 'invalid payload' }, 400);
+    const data = parsed.data;
 
     let inserted = 0;
     for (const item of data) {
@@ -12281,11 +12315,11 @@ async function recordScanReaderResult(
 
   // --- POST /backfill-observations ------------------------------------------
   r.post('/backfill-observations', async (c) => {
-    let data: any[] = [];
-    try { data = await c.req.json(); } catch (e) {
-    logSwallowed('admin', 'backfill-observations-body-parse', e);
-  }
-    if (!Array.isArray(data)) return c.json({ error: 'invalid payload' }, 400);
+    const parsed = backfillObservationsSchema.safeParse(
+      await c.req.json().catch(() => undefined)
+    );
+    if (!parsed.success) return c.json({ error: 'invalid payload' }, 400);
+    const data = parsed.data;
 
     let inserted = 0;
     for (const item of data) {
