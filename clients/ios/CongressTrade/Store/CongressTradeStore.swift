@@ -1224,7 +1224,20 @@ final class CongressTradeStore: ObservableObject {
         if context.hasChanges {
             try context.save()
         }
-        try trimCache(in: context)
+        // Delta polls only run on the default first page, whose cache IS the
+        // rendered page. Evict beyond pageLimit, not cacheLimit: merging new
+        // rows otherwise renders 51+ rows on a 50-row page and the displaced
+        // row resurfaces as a duplicate on page 2's offset fetch (CT-1623).
+        var evict = FetchDescriptor<ClientTrade>(
+            sortBy: [SortDescriptor(\.cursor, order: .reverse)]
+        )
+        evict.fetchOffset = pageLimit
+        for trade in try context.fetch(evict) {
+            context.delete(trade)
+        }
+        if context.hasChanges {
+            try context.save()
+        }
     }
 
     /// Confirms a cached trade is still live; removes it locally and returns

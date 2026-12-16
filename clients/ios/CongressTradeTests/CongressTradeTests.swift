@@ -578,6 +578,77 @@ final class CongressTradeTests: XCTestCase {
         XCTAssertEqual(Set(rows.map(\.id)), ["tx_old", "tx_new"])
     }
 
+    // CT-1623: a delta poll delivering rows must keep the rendered page at
+    // pageLimit — merging must not surface a 51st row or leave the displaced
+    // row to duplicate on page 2's offset fetch.
+    @MainActor
+    func testDeltaPollMergeKeepsPageSizeCT1623() async throws {
+        let container = try ModelContainer(for: ClientTrade.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let store = CongressTradeStore(
+            api: CongressTradeAPIClient(baseURL: Self.baseURL, tokenStore: MemoryTokenStore(token: nil), session: makeSession()),
+            cursorStore: InMemorySyncCursorStore(),
+            sleeper: { _ in }
+        )
+        store.modelContext = container.mainContext
+        let pageItems = (1...50).map { #"{"id":"t\#($0)","cursor":\#($0)}"# }
+        MockURLProtocol.handler = { request in
+            if request.url?.path.contains("/feed") == true {
+                let since = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first(where: { $0.name == "since" })?.value
+                if since == nil {
+                    return Self.response(for: request, json: Self.feedJSON(items: pageItems, cursor: 50, count: 50, total: 500, limit: 50))
+                }
+                return Self.response(for: request, json: Self.feedJSON(items: [#"{"id":"t51","cursor":51}"#], cursor: 51, count: 1, total: 501, limit: 50))
+            }
+            return Self.trendsEndpointResponse(for: request)
+        }
+        await store.refresh()
+        await store.pollRefresh()
+        let cached = try container.mainContext.fetch(FetchDescriptor<ClientTrade>(sortBy: [SortDescriptor(\.cursor, order: .reverse)]))
+        XCTAssertEqual(cached.count, 50, "delta merge must keep the page at pageLimit rows")
+        XCTAssertEqual(cached.first?.id, "t51", "newest delta row leads the page")
+        XCTAssertEqual(cached.last?.id, "t2", "displaced oldest row is evicted, not left to duplicate on page 2")
+    }
+
+    // CT-1623: after a delta merge, actually loading page 2 must replace the
+    // cached page wholesale — no delta-merged leftovers duplicate across the
+    // page boundary.
+    @MainActor
+    func testPageTwoAfterDeltaPollReplacesPageCT1623() async throws {
+        let container = try ModelContainer(for: ClientTrade.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let store = CongressTradeStore(
+            api: CongressTradeAPIClient(baseURL: Self.baseURL, tokenStore: MemoryTokenStore(token: nil), session: makeSession()),
+            cursorStore: InMemorySyncCursorStore(),
+            sleeper: { _ in }
+        )
+        store.modelContext = container.mainContext
+        let capture = RequestCapture()
+        let pageItems = (1...50).map { #"{"id":"t\#($0)","cursor":\#($0)}"# }
+        MockURLProtocol.handler = { request in
+            capture.record(request.url)
+            if request.url?.path.contains("/feed") == true {
+                let comps = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
+                let since = comps?.queryItems?.first(where: { $0.name == "since" })?.value
+                let offset = comps?.queryItems?.first(where: { $0.name == "offset" })?.value
+                if let offset, offset != "0" {
+                    return Self.response(for: request, json: Self.feedJSON(items: [#"{"id":"p2a","cursor":1}"#, #"{"id":"p2b","cursor":2}"#], cursor: 2, count: 2, total: 500, limit: 50))
+                }
+                if since == nil {
+                    return Self.response(for: request, json: Self.feedJSON(items: pageItems, cursor: 50, count: 50, total: 500, limit: 50))
+                }
+                return Self.response(for: request, json: Self.feedJSON(items: [#"{"id":"t51","cursor":51}"#], cursor: 51, count: 1, total: 501, limit: 50))
+            }
+            return Self.trendsEndpointResponse(for: request)
+        }
+        await store.refresh()
+        await store.pollRefresh()
+        await store.goToNextPage()
+        let cached = try container.mainContext.fetch(FetchDescriptor<ClientTrade>(sortBy: [SortDescriptor(\.cursor, order: .reverse)]))
+        XCTAssertEqual(cached.map(\.id).sorted(), ["p2a", "p2b"], "page 2 load must replace the page cache, leaving no page-1 rows to duplicate")
+        let p2URL = try XCTUnwrap(capture.all(pathContains: "/feed").last.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+        XCTAssertNil(p2URL.queryItems?.first(where: { $0.name == "since" }), "page>0 must stay on the full-snapshot path")
+    }
+
     @MainActor
     func testWidenedChamberSelectionSendsOneCanonicalSortedList() async throws {
         let store = CongressTradeStore(
