@@ -1188,7 +1188,7 @@ final class CongressTradeStore: ObservableObject {
                 context.delete(trade)
                 try? context.save()
             }
-            feedNotice = "A disclosure you had open was retracted by its source and removed from your feed."
+            feedNotice = "A disclosure you had open was retracted by its source and removed from your trades."
             return true
         } catch {
             return false

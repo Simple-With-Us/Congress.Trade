@@ -1443,7 +1443,7 @@ struct ExportCSVSheet: View {
                     } header: {
                         Text("Date range")
                     } footer: {
-                        Text("Exports the filtered feed for this range. Premium required.")
+                        Text("Exports the filtered trades for this range. Premium required.")
                     }
                 }
 
