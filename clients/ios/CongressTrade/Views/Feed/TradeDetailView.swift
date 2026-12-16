@@ -74,7 +74,7 @@ struct TradeDetailView: View {
                             }
 
                             DetailRow("Amount", trade.amountLabel)
-                            DetailRow("Owner", trade.transaction.owner?.capitalized ?? "Unavailable")
+                            DetailRow("Owner", trade.transaction.owner?.capitalized ?? "—")
                             // CT-1555: a missing confidence is unknown, not
                             // 100% — render an em dash.  Clamp to 0...1 so a
                             // wrong-scale value (e.g. 100 on a 0...100 scale)
@@ -106,8 +106,8 @@ struct TradeDetailView: View {
                             } else {
                                 DetailRow("Asset", trade.asset.displayName)
                             }
-                            DetailRow("Sector", trade.asset.sector ?? "Not Enriched Yet")
-                            DetailRow("Market Cap", trade.asset.marketCapBucket?.capBucketLabel ?? "Not Enriched Yet")
+                            DetailRow("Sector", trade.asset.sector ?? "—")
+                            DetailRow("Market Cap", trade.asset.marketCapBucket?.capBucketLabel ?? "—")
                         }
 
                         filingButtons
