@@ -436,6 +436,148 @@ final class CongressTradeTests: XCTestCase {
         )
     }
 
+    // CT-1623: idle timer polls must resume from the filter's forward
+    // watermark (`since=`) instead of refetching the full page.
+    @MainActor
+    func testIdlePollResumesFromSinceCursorCT1623() async throws {
+        let store = CongressTradeStore(
+            api: CongressTradeAPIClient(baseURL: Self.baseURL, tokenStore: MemoryTokenStore(token: nil), session: makeSession()),
+            cursorStore: InMemorySyncCursorStore(),
+            sleeper: { _ in }
+        )
+        let capture = RequestCapture()
+        MockURLProtocol.handler = { request in
+            capture.record(request.url)
+            if request.url?.path.contains("/feed") == true {
+                return Self.response(for: request, json: Self.feedJSON(items: [], cursor: 42, count: 0, total: 0, limit: 50))
+            }
+            return Self.trendsEndpointResponse(for: request)
+        }
+        await store.refresh()   // full refresh seeds watermark 42
+        let fullURL = try XCTUnwrap(capture.all(pathContains: "/feed").last.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+        XCTAssertNil(fullURL.queryItems?.first(where: { $0.name == "since" }), "full refresh must not send since=")
+
+        await store.pollRefresh()
+        let pollURL = try XCTUnwrap(capture.all(pathContains: "/feed").last.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+        XCTAssertEqual(pollURL.queryItems?.first(where: { $0.name == "since" })?.value, "42")
+        XCTAssertNil(pollURL.queryItems?.first(where: { $0.name == "sort" }), "delta polls must use the server's cursor order")
+        XCTAssertNil(pollURL.queryItems?.first(where: { $0.name == "order" }), "delta polls must not reuse the screen's DESC order")
+    }
+
+    // CT-1623: a burst advances the watermark to each returned cursor so the
+    // next poll resumes gap-free beyond the page limit.
+    @MainActor
+    func testDeltaPollAdvancesWatermarkFromReturnedCursorCT1623() async throws {
+        let store = CongressTradeStore(
+            api: CongressTradeAPIClient(baseURL: Self.baseURL, tokenStore: MemoryTokenStore(token: nil), session: makeSession()),
+            cursorStore: InMemorySyncCursorStore(),
+            sleeper: { _ in }
+        )
+        let capture = RequestCapture()
+        MockURLProtocol.handler = { request in
+            capture.record(request.url)
+            if request.url?.path.contains("/feed") == true {
+                let since = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first(where: { $0.name == "since" })?.value
+                let cursor = since == nil ? 100 : (since == "100" ? 150 : 150)
+                return Self.response(for: request, json: Self.feedJSON(items: [], cursor: cursor, count: 0, total: 0, limit: 50))
+            }
+            return Self.trendsEndpointResponse(for: request)
+        }
+        await store.refresh()          // watermark 100
+        await store.pollRefresh()      // sends since=100, watermark advances to 150
+        await store.pollRefresh()      // must resume from 150, not re-request 100
+        let pollURL = try XCTUnwrap(capture.all(pathContains: "/feed").last.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+        XCTAssertEqual(pollURL.queryItems?.first(where: { $0.name == "since" })?.value, "150")
+        XCTAssertNil(pollURL.queryItems?.first(where: { $0.name == "sort" }), "delta polls must use the server's cursor order")
+        XCTAssertNil(pollURL.queryItems?.first(where: { $0.name == "order" }), "delta polls must not reuse the screen's DESC order")
+    }
+
+    // CT-1623: a zero-delta poll omits `total`, which must never blank the
+    // count a full refresh established.
+    @MainActor
+    func testZeroDeltaPollPreservesTradeTotalCT1623() async throws {
+        let store = CongressTradeStore(
+            api: CongressTradeAPIClient(baseURL: Self.baseURL, tokenStore: MemoryTokenStore(token: nil), session: makeSession()),
+            cursorStore: InMemorySyncCursorStore(),
+            sleeper: { _ in }
+        )
+        let capture = RequestCapture()
+        MockURLProtocol.handler = { request in
+            capture.record(request.url)
+            if request.url?.path.contains("/feed") == true {
+                let since = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first(where: { $0.name == "since" })?.value
+                if since == nil {
+                    return Self.response(for: request, json: Self.feedJSON(items: [], cursor: 7, count: 3, total: 500, limit: 50))
+                }
+                return Self.response(for: request, json: #"{"items":[],"cursor":7,"count":0,"limit":50,"nextPollAfterSec":30}"#)
+            }
+            return Self.trendsEndpointResponse(for: request)
+        }
+        await store.refresh()
+        XCTAssertEqual(store.tradeTotal, 500)
+        await store.pollRefresh()
+        XCTAssertEqual(store.tradeTotal, 500, "zero-delta poll must not reset a valid total")
+    }
+
+    // CT-1623: a narrowed (search) view is not delta-safe and must keep the
+    // full-snapshot path — no since= even with a known watermark.
+    @MainActor
+    func testSearchPollStaysFullRefreshCT1623() async throws {
+        let store = CongressTradeStore(
+            api: CongressTradeAPIClient(baseURL: Self.baseURL, tokenStore: MemoryTokenStore(token: nil), session: makeSession()),
+            cursorStore: InMemorySyncCursorStore(),
+            sleeper: { _ in }
+        )
+        let capture = RequestCapture()
+        MockURLProtocol.handler = { request in
+            capture.record(request.url)
+            if request.url?.path.contains("/feed") == true {
+                return Self.response(for: request, json: Self.feedJSON(items: [], cursor: 9, count: 0, total: 0, limit: 50))
+            }
+            return Self.trendsEndpointResponse(for: request)
+        }
+        await store.refresh()
+        await store.setSearch("nvda")
+        await store.pollRefresh()
+        let pollURL = try XCTUnwrap(capture.all(pathContains: "/feed").last.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+        XCTAssertNil(pollURL.queryItems?.first(where: { $0.name == "since" }), "filtered polls must not send since=")
+    }
+
+    // CT-1623: a delta response is not a snapshot. Upsert its rows without
+    // deleting cached rows that are absent only because they are older than the
+    // watermark; explicit detail reconciliation still handles retractions.
+    @MainActor
+    func testDeltaPollUpsertsWithoutDeletingUnseenCachedRowsCT1623() async throws {
+        let store = CongressTradeStore(
+            api: CongressTradeAPIClient(baseURL: Self.baseURL, tokenStore: MemoryTokenStore(token: nil), session: makeSession()),
+            cursorStore: InMemorySyncCursorStore(),
+            sleeper: { _ in }
+        )
+        let context = try Self.makeInMemoryModelContext()
+        store.modelContext = context
+        let capture = RequestCapture()
+        MockURLProtocol.handler = { request in
+            capture.record(request.url)
+            if request.url?.path.contains("/feed") == true {
+                let since = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first(where: { $0.name == "since" })?.value
+                if since == nil {
+                    return Self.response(for: request, json: Self.feedJSON(items: [Self.tradeJSON(id: "tx_old", cursor: 10)], cursor: 10, count: 1, total: 1, limit: 50))
+                }
+                return Self.response(for: request, json: Self.feedJSON(items: [Self.tradeJSON(id: "tx_new", cursor: 11)], cursor: 11, count: 1, total: 2, limit: 50))
+            }
+            return Self.trendsEndpointResponse(for: request)
+        }
+
+        await store.refresh()
+        await store.pollRefresh()
+
+        let rows = try context.fetch(FetchDescriptor<ClientTrade>())
+        XCTAssertEqual(Set(rows.map(\.id)), ["tx_old", "tx_new"])
+    }
+
     @MainActor
     func testWidenedChamberSelectionSendsOneCanonicalSortedList() async throws {
         let store = CongressTradeStore(
