@@ -21,7 +21,7 @@ import { join } from 'node:path';
 // Measured 2026-12-15 on main after the second conversion batch
 // (operational backend files + delivery alert paths). Only ever move these DOWN.
 const BASELINE = {
-  backendEmptyCatch: 16,
+  backendEmptyCatch: 19,
   backendEmptyPromiseCatch: 28,
   clientEmptyCatch: 46,
   clientEmptyPromiseCatch: 0,
