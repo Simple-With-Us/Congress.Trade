@@ -412,7 +412,7 @@ type PeerStaleSignal = { closes: Close[] };
 
 function readPeerStaleSignal(e: unknown): PeerStaleSignal | null {
   const closes = readPeerStaleCloses(e);
-  return closes ? { closes } : null;
+  return closes !== null ? { closes } : null;
 }
 
 type PeerStaleResolution =

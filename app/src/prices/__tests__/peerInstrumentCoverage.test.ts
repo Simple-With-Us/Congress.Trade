@@ -119,6 +119,28 @@ describe('disclosureExcludesPeerEod', () => {
     const hints = await readTickerPriceInstrumentHints(env, 'COIN');
     expect(hints && disclosureTradeSupportsPeerEod(hints)).toBe(true);
   });
+
+  it('keeps ETF label disclosures priceable (TS classifier)', async () => {
+    seedTrade('t-agg', 'AGG', { assetType: 'ETF' });
+    const hints = await readTickerPriceInstrumentHints(env, 'AGG');
+    expect(hints && disclosureTradeSupportsPeerEod(hints)).not.toBe(false);
+    expect(hints && disclosureExcludesPeerEod(hints)).toBe(false);
+  });
+});
+
+describe('tickerHasOnlyUnsupportedDisclosureTrades — ETF SQL coverage', () => {
+  it('does not treat ETF-labeled trades as disclosure-unsupported', async () => {
+    db.prepare(
+      `INSERT INTO transactions (id, ticker, tx_date, source, asset_type, asset_type_name, created_at)
+       VALUES (?, ?, ?, 'primary', ?, ?, '2026-01-05T00:00:00Z')`,
+    ).run('t-etf', 'BOTZ', '2026-01-05', 'ST', 'Exchange Traded Funds (ETF)');
+    expect(await tickerHasOnlyUnsupportedDisclosureTrades(env, 'BOTZ')).toBe(false);
+  });
+
+  it('still treats mutual-fund House codes as unsupported in SQL', async () => {
+    seedTrade('t-mf', 'CAMOX', { assetType: 'MF' });
+    expect(await tickerHasOnlyUnsupportedDisclosureTrades(env, 'CAMOX')).toBe(!!1);
+  });
 });
 
 describe('tickerHasOnlyUnsupportedDisclosureTrades', () => {

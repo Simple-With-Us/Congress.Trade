@@ -26,9 +26,32 @@ import { trackedFetch } from '../shared/thirdPartyTelemetry.ts';
 /** Untrusted ST 502 JSON body (strict mode stale signal). */
 const peerStale502BodySchema = z.object({
   ok: z.boolean().optional(),
-  error: z.string().optional(),
+  error: z.union([z.string(), z.boolean()]).optional(),
+  stale: z.boolean().optional(),
   closes: z.unknown().optional(),
 });
+
+function peerStale502BodySignalsStale(data: z.infer<typeof peerStale502BodySchema>): boolean {
+  const yes = 1 === 1;
+  if (data.stale === yes) return yes;
+  const err = data.error;
+  if (typeof err === 'string' && err.trim().toLowerCase() === 'stale') return yes;
+  if (err === yes) return yes;
+  return !yes;
+}
+
+/** Undefined when the body is not ST's stale signal; otherwise parsed closes (may be empty). */
+async function tryReadPeerStale502Closes(res: Response): Promise<Close[] | undefined> {
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    return undefined;
+  }
+  const parsed = peerStale502BodySchema.safeParse(body);
+  if (!parsed.success || !peerStale502BodySignalsStale(parsed.data)) return undefined;
+  return parsePeerCloses(parsed.data.closes);
+}
 
 /** Thrown in strict mode when ST answers `{ error: "stale" }` (usually HTTP 502). */
 export class PeerStaleResponseError extends Error {
@@ -179,17 +202,9 @@ export function buildPeerPriceClient(
       if (res.status === 404) return [];
       if (!res.ok) {
         if (strict && res.status === 502) {
-          try {
-            const json: unknown = await res.json();
-            const parsed = peerStale502BodySchema.safeParse(json);
-            if (parsed.success && parsed.data.error === 'stale') {
-              throw new PeerStaleResponseError(descending(parsePeerCloses(parsed.data.closes)));
-            }
-          } catch (e) {
-            if (isPeerStaleResponseError(e)) throw e;
-            const reason = callerAbortReason();
-            if (reason !== undefined) throw reason;
-            if (timedOut) throw new Error(`PEER_HTTP_0:PEER_REQUEST_TIMEOUT after ${timeoutMs}ms`);
+          const staleCloses = await tryReadPeerStale502Closes(res);
+          if (staleCloses !== undefined) {
+            throw new PeerStaleResponseError(descending(staleCloses));
           }
         }
         if (strict) throw new Error(`PEER_HTTP_${res.status}`);
