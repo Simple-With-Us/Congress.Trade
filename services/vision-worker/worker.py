@@ -1210,7 +1210,8 @@ def transcribe_openrouter_one(
         form_hint=form_hint_for(filing),
         filed_date=filing.get("filed_date") or "unknown",
     )
-    if model_uses_page_images(model):
+    page_images = model_uses_page_images(model)
+    if page_images:
         n = min(len(pages), OPENROUTER_CASCADE_MAX_PAGES)
         prompt = LOCAL_CLI_PROMPT.format(
             core=core,
@@ -1225,8 +1226,21 @@ def transcribe_openrouter_one(
     if not content_parts:
         return None
 
+    feature = "vision-worker-page-images" if page_images else "vision-worker-pdf"
+    trace = {
+        "sourceApp": "congress-trade",
+        "service": "vision-worker",
+        "feature": feature,
+        "purpose": "vision_extract",
+        "generation_name": feature,
+        "keyRef": "OPENROUTER_API_KEY",
+    }
+    chamber = str(filing.get("chamber") or "").lower()
+    if chamber in {"house", "senate", "executive"}:
+        trace["chamber"] = chamber
     body = {
         "model": model,
+        "trace": trace,
         "max_tokens": 32000,
         "temperature": 0,
         "response_format": {"type": "json_object"},
@@ -1249,7 +1263,9 @@ def transcribe_openrouter_one(
             "Authorization": f"Bearer {OPENROUTER_API_KEY}",
             "Content-Type": "application/json",
             "HTTP-Referer": "https://congress.trade",
-            "X-Title": "Congress.Trade vision-worker",
+            "X-OpenRouter-Title": "Congress.Trade",
+            "X-Title": "Congress.Trade",
+            "X-OpenRouter-App-Visibility": "hidden",
         },
     )
     try:

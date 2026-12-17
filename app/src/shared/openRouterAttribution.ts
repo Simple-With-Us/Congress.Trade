@@ -11,14 +11,14 @@
  *        generation_name, keyRef, gitSha, optional chamber
  *
  * 2. **Workspace Custom Classifier** (OpenRouter dashboard, async ML tags) —
- *    configured at https://openrouter.ai/workspaces/congress-trade/classifiers
+ *    managed at https://openrouter.ai/workspaces/congress-trade/classifiers
  *    See docs/ops/openrouter-ct-workspace-classifier.md. No public create API;
  *    must be activated by a workspace admin in the UI.
  *
  * Contract for static fields: shared package `openrouterRequestEnrichment`
  * (sourceApp/environment/service/feature/keyRef/gitSha). Extra purpose keys
  * are merged onto `trace` after the shared builder (OpenRouter accepts any
- * trace keys for Broadcast/Activity).
+ * trace keys for Broadcast).
  */
 
 import {
@@ -82,8 +82,7 @@ export type OpenRouterClassifierOpts = {
   /** Logical service (extractor / subsystem name). */
   service: string;
   /**
-   * Stable purpose from OPENROUTER_PURPOSE — primary filter for "what was this
-   * call for?" in Activity/logs.
+   * Stable purpose from OPENROUTER_PURPOSE for "what was this call for?" in trace exports.
    */
   purpose: OpenRouterPurpose;
   /**
@@ -119,6 +118,7 @@ export function openRouterAttributionHeaders(): Record<string, string> {
     'X-OpenRouter-Title': OPENROUTER_APP_TITLE,
     // Back-compat: older OpenRouter analytics still honor X-Title.
     'X-Title': OPENROUTER_APP_TITLE,
+    'X-OpenRouter-App-Visibility': 'hidden',
   };
 }
 
@@ -148,7 +148,7 @@ export function buildOpenRouterClassifier(
       user: opts.user || undefined,
       sessionId: opts.sessionId || undefined,
     });
-    // OpenRouter accepts arbitrary keys on `trace` (Broadcast + Activity).
+    // OpenRouter accepts arbitrary keys on `trace` for Broadcast.
     // Shared package only types the static classifier set; purpose tags ride
     // alongside for call-purpose reporting without a shared-package bump.
     const trace: OpenRouterRequestEnrichment['trace'] & Record<string, string> = {
