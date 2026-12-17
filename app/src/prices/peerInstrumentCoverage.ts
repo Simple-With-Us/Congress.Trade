@@ -181,10 +181,18 @@ export function disclosureTradeSupportsPeerEodSql(tradeAlias: string): string {
     `${tradeAlias}.asset_type_name`,
     `${tradeAlias}.is_option`,
   );
+  const assetTypeUpper =
+    `UPPER(COALESCE(NULLIF(TRIM(${tradeAlias}.asset_type), ''), '${DEFAULT_DISCLOSURE_ASSET_TYPE}'))`;
   return `(
-    UPPER(COALESCE(NULLIF(TRIM(${tradeAlias}.asset_type), ''), '${DEFAULT_DISCLOSURE_ASSET_TYPE}')) IN (${supported})
+    ${assetTypeUpper} IN (${supported})
     OR (
-      ${category} IN ('public_equity', 'crypto')
+      (
+        ${category} IN ('public_equity', 'crypto')
+        OR (
+          ${category} = 'fund'
+          AND ${assetTypeUpper} NOT IN ('MF', 'MA')
+        )
+      )
       AND COALESCE(${tradeAlias}.is_option, 0) = 0
     )
   )`;

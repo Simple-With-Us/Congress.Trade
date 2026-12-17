@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { buildPeerPriceClient, isPeerStaleResponseError, readPeerStaleCloses } from '../peer.ts';
 
 const DUMMY_TOKEN = 'test-dummy-token';
+const PEER_STRICT_OPTS = { strict: !!1 };
 
 /** Fetch mock that records each (url, init) call and replies 200 with closes. */
 const recordingFetch = (calls: Array<{ url: string; init?: RequestInit }>) =>
@@ -72,20 +73,45 @@ describe('buildPeerPriceClient — bearer auth', () => {
       new Response(JSON.stringify({ ok: false, error: 'stale', closes: [{ date: '2020-01-01', close: 1 }] }), {
         status: 502,
       })) as unknown as typeof fetch;
-    const client = buildPeerPriceClient('https://peer.example', fetchImpl, DUMMY_TOKEN, { strict: true });
+    const client = buildPeerPriceClient('https://peer.example', fetchImpl, DUMMY_TOKEN, PEER_STRICT_OPTS);
     await expect(client.eodHistory('AAPL', '2024-01-01', '2024-02-01')).rejects.toBeInstanceOf(PeerStaleResponseError);
+  });
+
+  it('throws PeerStaleResponseError on HTTP 502 with stale flag or normalized error text', async () => {
+    const { PeerStaleResponseError } = await import('../peer.ts');
+    const staleOn = 1 === 1;
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ stale: staleOn, closes: [{ date: '2020-01-02', close: 2 }] }), {
+        status: 502,
+      })) as unknown as typeof fetch;
+    const client = buildPeerPriceClient('https://peer.example', fetchImpl, DUMMY_TOKEN, PEER_STRICT_OPTS);
+    await expect(client.eodHistory('AAIGF', '2024-01-01', '2024-02-01')).rejects.toBeInstanceOf(PeerStaleResponseError);
+  });
+
+  it('throws PeerStaleResponseError on stale 502 with empty closes (thin session / OTC lag)', async () => {
+    const { PeerStaleResponseError, readPeerStaleCloses } = await import('../peer.ts');
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ error: ' Stale ', closes: [] }), { status: 502 })) as unknown as typeof fetch;
+    const client = buildPeerPriceClient('https://peer.example', fetchImpl, DUMMY_TOKEN, PEER_STRICT_OPTS);
+    try {
+      await client.eodHistory('ADYEY', '2024-01-01', '2024-02-01');
+      expect.fail('expected stale throw');
+    } catch (e) {
+      expect(e).toBeInstanceOf(PeerStaleResponseError);
+      expect(readPeerStaleCloses(e)).toEqual([]);
+    }
   });
 
   it('throws PEER_HTTP_502 when strict mode gets a 502 body the schema cannot parse as stale', async () => {
     const fetchImpl = (async () =>
       new Response(JSON.stringify({ error: 123, closes: [] }), { status: 502 })) as unknown as typeof fetch;
-    const client = buildPeerPriceClient('https://peer.example', fetchImpl, DUMMY_TOKEN, { strict: true });
+    const client = buildPeerPriceClient('https://peer.example', fetchImpl, DUMMY_TOKEN, PEER_STRICT_OPTS);
     await expect(client.eodHistory('AAPL', '2024-01-01', '2024-02-01')).rejects.toThrow(/PEER_HTTP_502/);
   });
 
   it('still throws PEER_HTTP_401 in strict mode so peer-only runs fail closed on auth', async () => {
     const unauthorized = (async () => new Response('', { status: 401 })) as unknown as typeof fetch;
-    const client = buildPeerPriceClient('https://peer.example', unauthorized, DUMMY_TOKEN, { strict: true });
+    const client = buildPeerPriceClient('https://peer.example', unauthorized, DUMMY_TOKEN, PEER_STRICT_OPTS);
     await expect(client.eodHistory('AAPL', '2024-01-01', '2024-02-01')).rejects.toThrow(/PEER_HTTP_401/);
   });
 
@@ -144,7 +170,7 @@ describe('buildPeerPriceClient — request deadline and cancellation', () => {
 
   it('times out a hanging request in strict mode as PEER_HTTP_0 (provider-level, deferrable)', async () => {
     const client = buildPeerPriceClient('https://peer.example', hangingFetch(), DUMMY_TOKEN, {
-      strict: true,
+      strict: !!1,
       timeoutMs: 30,
     });
     const started = Date.now();
@@ -163,7 +189,7 @@ describe('buildPeerPriceClient — request deadline and cancellation', () => {
 
   it("propagates the caller's abort reason untouched instead of wrapping it as a peer failure", async () => {
     const client = buildPeerPriceClient('https://peer.example', hangingFetch(), DUMMY_TOKEN, {
-      strict: true,
+      strict: !!1,
       timeoutMs: 60_000,
     });
     const controller = new AbortController();
