@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -46,6 +47,29 @@ WAGNER_PTR = {
 
 
 class CascadeHelpersTest(unittest.TestCase):
+    def test_openrouter_vision_request_sends_app_and_purpose_for_both_input_modes(self):
+        for uses_images, feature in ((True, "vision-worker-page-images"), (False, "vision-worker-pdf")):
+            with self.subTest(feature=feature), \
+                 patch.object(worker, "model_uses_page_images", return_value=uses_images), \
+                 patch.object(worker, "openrouter_user_content", return_value=[{"type": "text", "text": "fixture"}]), \
+                 patch.object(worker.urllib.request, "urlopen") as urlopen:
+                urlopen.return_value.__enter__.return_value.read.return_value = json.dumps({
+                    "choices": [{"message": {"content": json.dumps({"transactions": [], "noRows": True})}}],
+                }).encode()
+                worker.transcribe_openrouter_one("fixture.pdf", [], {"doc_id": "fixture", "chamber": "Senate"}, "fixture-model", ".")
+                request = urlopen.call_args.args[0]
+                headers = {key.lower(): value for key, value in request.header_items()}
+                self.assertEqual(headers["http-referer"], "https://congress.trade")
+                self.assertEqual(headers["x-openrouter-title"], "Congress.Trade")
+                self.assertEqual(headers["x-openrouter-app-visibility"], "hidden")
+                body = json.loads(request.data)
+                self.assertEqual(body["user"], "vision-worker:fixture")
+                self.assertEqual(body["trace"], {
+                    "sourceApp": "congress-trade", "service": "vision-worker",
+                    "feature": feature, "purpose": "vision_extract", "generation_name": feature,
+                    "keyRef": "OPENROUTER_API_KEY", "chamber": "senate",
+                })
+
     def test_default_cascade_is_qwen_then_gemini_then_grok(self):
         previous = worker.OPENROUTER_CASCADE_MODELS
         previous_model = worker.OPENROUTER_MODEL
