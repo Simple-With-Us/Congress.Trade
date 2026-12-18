@@ -1639,6 +1639,24 @@ struct SectorFlowItem: Decodable, Identifiable {
     let uniqueTickers: Int?
 }
 
+struct SectorBreakdownResponse: Decodable {
+    let sectors: [SectorBreakdownItem]
+}
+
+struct SectorBreakdownItem: Decodable, Identifiable {
+    /// Stable category slug for identity; `assetType` is the display label.
+    var id: String { assetTypeCategory }
+    let assetType: String
+    let assetTypeCategory: String
+    let tradeCount: Int?
+    let buyCount: Int?
+    let sellCount: Int?
+    let estVolumeUsd: Double?
+    let estNetFlowUsd: Double?
+    let uniqueMembers: Int?
+    let uniqueTickers: Int?
+}
+
 struct MemberLeaderboardResponse: Decodable {
     let members: [MemberLeaderboardItem]
     let count: Int?

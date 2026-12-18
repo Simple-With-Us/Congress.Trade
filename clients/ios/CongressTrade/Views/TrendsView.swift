@@ -83,6 +83,10 @@ struct TrendsView: View {
 
                                 marketCapCard
 
+                                partySplitCard
+
+                                assetTypeCard
+
                                 if store.selectedTimeRange != .all, !store.trendingAssets.isEmpty {
                                     trendingSection
                                 }
@@ -117,6 +121,8 @@ struct TrendsView: View {
                             }
 
                             sectorAndCapSection
+                            partySplitSection
+                            assetTypeSection
 
                             if !store.topPerformers.isEmpty {
                                 performersSection
@@ -237,6 +243,19 @@ struct TrendsView: View {
 
     /// Extra top pad on later sections so the title sits closer to its own card
     /// than to the card above. Timeframe stays in the sticky filter row only.
+    /// Mirrors the web Trends KPI: buy pressure is the percentage of
+    /// directional trades that were buys.
+    private func buyPressureText(_ sentiment: Double?) -> String {
+        guard let sentiment else { return "—" }
+        let pct = Int((sentiment * 100).rounded())
+        return "\(pct)% buys"
+    }
+
+    private func buyPressureTint(_ sentiment: Double?) -> Color {
+        guard let sentiment, sentiment != 0.5 else { return .primary }
+        return sentiment > 0.5 ? AppTheme.semanticPositive : AppTheme.semanticNegative
+    }
+
     private func trendsHeading(_ title: String, extraTop: CGFloat = 10) -> some View {
         Text(title)
             .font(.headline)
@@ -257,6 +276,11 @@ struct TrendsView: View {
                     value: SignedFlowFormat.usd(s?.estimatedNetFlowUsd),
                     tint: SignedFlowFormat.tint(s?.estimatedNetFlowUsd)
                 )
+                TrendKPI(
+                    title: "Buy Pressure",
+                    value: buyPressureText(s?.netSentiment),
+                    tint: buyPressureTint(s?.netSentiment)
+                )
                 TrendKPI(title: "Buys", value: CompactFormat.count(s?.buyCount), tint: AppTheme.semanticPositive)
                 TrendKPI(title: "Sells", value: CompactFormat.count(s?.sellCount), tint: AppTheme.semanticNegative)
                 // CT-1532: exchanges are neither buys nor sells; without this
@@ -273,6 +297,11 @@ struct TrendsView: View {
                     title: "Net Flow",
                     value: SignedFlowFormat.usd(s?.estimatedNetFlowUsd),
                     tint: SignedFlowFormat.tint(s?.estimatedNetFlowUsd)
+                )
+                TrendKPI(
+                    title: "Buy Pressure",
+                    value: buyPressureText(s?.netSentiment),
+                    tint: buyPressureTint(s?.netSentiment)
                 )
                 TrendKPI(title: "Buys", value: CompactFormat.count(s?.buyCount), tint: AppTheme.semanticPositive)
                 TrendKPI(title: "Sells", value: CompactFormat.count(s?.sellCount), tint: AppTheme.semanticNegative)
@@ -561,6 +590,85 @@ struct TrendsView: View {
                             Text(row.label)
                                 .font(.subheadline.weight(row.isAggregate ? .regular : .medium))
                                 .foregroundStyle(row.isAggregate ? .secondary : .primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            Spacer(minLength: 12)
+                            Text(SignedFlowFormat.usd(row.estNetFlowUsd))
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(SignedFlowFormat.tint(row.estNetFlowUsd))
+                                .lineLimit(1)
+                        }
+                        .padding(.vertical, 8)
+                        .accessibilityElement(children: .combine)
+                        if idx < rows.count - 1 {
+                            Divider()
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
+    private var partySplitSection: some View {
+        partySplitCard
+            .padding(.top, 10)
+    }
+
+    private var assetTypeSection: some View {
+        assetTypeCard
+            .padding(.top, 10)
+    }
+
+    @ViewBuilder
+    private var partySplitCard: some View {
+        if let overall = store.partySplit?.overall, !overall.isEmpty {
+            let order = ["D", "R", "O"]
+            let names = ["D": "Democrat", "R": "Republican", "O": "Other / No party"]
+            let rows = order.compactMap { key in overall[key].map { PartySplitRow(id: key, summary: $0) } }
+            VStack(alignment: .leading, spacing: 10) {
+                trendsHeading("By Party", extraTop: 0)
+                VStack(spacing: 0) {
+                    ForEach(rows) { row in
+                        HStack {
+                            Text(names[row.id] ?? row.id)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 12)
+                            Text("\(row.summary.buys) buys · \(row.summary.sells) sells")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Text(SignedFlowFormat.usd(row.summary.estNetFlowUsd))
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(SignedFlowFormat.tint(row.summary.estNetFlowUsd))
+                                .lineLimit(1)
+                        }
+                        .padding(.vertical, 8)
+                        .accessibilityElement(children: .combine)
+                        if row.id != rows.last?.id {
+                            Divider()
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var assetTypeCard: some View {
+        if !store.sectorBreakdown.isEmpty {
+            let rows = store.sectorBreakdown.sorted { ($0.estVolumeUsd ?? 0) > ($1.estVolumeUsd ?? 0) }
+            VStack(alignment: .leading, spacing: 10) {
+                trendsHeading("By Asset Type", extraTop: 0)
+                VStack(spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
+                        HStack {
+                            Text(row.assetType)
+                                .font(.subheadline.weight(.medium))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                             Spacer(minLength: 12)
@@ -1161,6 +1269,11 @@ enum VolumeChartMetric: String, CaseIterable, Identifiable {
         case .dollars: return "$"
         }
     }
+}
+
+private struct PartySplitRow: Identifiable {
+    let id: String
+    let summary: PartySplitSummary
 }
 
 struct TrendKPI: View {
