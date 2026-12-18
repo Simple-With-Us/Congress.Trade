@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Env, Filing } from '../../shared/types.ts';
+import * as decisionsModule from '../../shared/ingestionDecisions.ts';
 import type { Extractor, ExtractorInput, ExtractorResult } from '../../extractors/types.ts';
 import type { CandidateDocResult } from '../bakeoff.ts';
 
@@ -231,7 +232,7 @@ describe('ConfiguredVisionExtractor', () => {
     expect(legacy.extract).not.toHaveBeenCalled();
   });
 
-  it('substitutes the cheapest healthy catalog candidate when the per-model breaker is open', async () => {
+  it.each([false, true])('keeps the cheapest healthy substitute (audit rejects: %s)', async (rejectAudit) => {
     const kv = new Map<string, string>([
       // Billing/auth breaker open for the CONCRETE configured primary model.
       ['provider_ban:openai:gpt-5.6-terra', String(Date.now() + 3600_000)],
@@ -267,7 +268,25 @@ describe('ConfiguredVisionExtractor', () => {
     }));
     const legacy = legacyExtractor(LEGACY_RESULT);
     const extractor = new ConfiguredVisionExtractor(env, legacy);
-    const result = await extractor.extract(input());
+    const audit = rejectAudit
+      ? vi.spyOn(decisionsModule, 'recordIngestionDecision').mockRejectedValueOnce(new Error('private audit detail'))
+      : undefined;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let result: ExtractorResult;
+    try {
+      result = await extractor.extract(input());
+      if (rejectAudit) {
+        expect(audit).toHaveBeenCalledOnce();
+        const lines = warn.mock.calls.map(([line]) => String(line));
+        expect(lines.filter((line) => line.startsWith('{')).map((line) => JSON.parse(line))).toContainEqual(
+          expect.objectContaining({ component: 'extraction', event: 'provider-substitution-audit', errorKind: 'Error' }),
+        );
+        expect(lines.join('\n')).not.toContain('private audit detail');
+      }
+    } finally {
+      audit?.mockRestore();
+      warn.mockRestore();
+    }
 
     expect(legacy.extract).not.toHaveBeenCalled();
     expect(mocks.runCandidateOnDoc).toHaveBeenCalledTimes(1);
@@ -277,6 +296,10 @@ describe('ConfiguredVisionExtractor', () => {
     );
     expect(result.extractor).toBe('configured(openrouter:amazon/nova-lite-v1)');
     expect(JSON.parse(result.raw)).toMatchObject({ overlayFor: 'openai:gpt-5.6-terra' });
+    if (rejectAudit) {
+      expect(decisions).toHaveLength(0);
+      return;
+    }
     // The substitution left an ingestion_decisions audit row.
     expect(decisions).toHaveLength(1);
     expect(decisions[0][2]).toBe('provider_substituted');
