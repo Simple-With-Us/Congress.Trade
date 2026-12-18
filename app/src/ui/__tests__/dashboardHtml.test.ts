@@ -5182,8 +5182,8 @@ describe('MONET web punch list 2 (LANE W1)', () => {
     expect(DASHBOARD_SOURCE).toContain("bits.join('<span class=\"fc-sep\">  ·  </span>')");
   });
 
-  it('#14 uses "  |  " (two spaces + pipe) for drawer separators (ticker/company, stats row, Market Cap)', () => {
-    // The old middle-dot is gone from every ticker/company pairing inside drawers.
+  it('#14 keeps the title pipe and uses the shared separators for metadata', () => {
+    // The ticker/company title is the explicit pipe exception.
     expect(DASHBOARD_SOURCE).not.toContain('<span class="dot-sep">·</span>');
     expect(DASHBOARD_SOURCE).toContain(".drawer-title-line .dot-sep { margin: 0 6px; opacity: .5; font-weight: 400; }");
     // drawerCompanyTitle (ticker drawer's own "TKR | Company" title).
@@ -5191,10 +5191,10 @@ describe('MONET web punch list 2 (LANE W1)', () => {
     // openTrade's identity card keeps the pairing in its hover title (the
     // duplicate "in TKR | Company" hero line is gone — see the identity test).
     expect(DASHBOARD_SOURCE).toContain("esc((displayTicker ? displayTicker + '  |  ' : '') + assetLabel)");
-    // Ticker drawer stats row: "N trades  |  N politicians  |  ~$X approx. volume".
-    expect(DASHBOARD_SOURCE).toContain("fmtCount(s.totalTrades || 0) + ' trades  |  ' + fmtCount(s.memberCount || 0) + ' politicians  |  ' + estUsd(s.estVolumeUsd) + ' approx. volume  |  '");
-    // Market Cap: "Mega  |  ~$4.8t".
-    expect(DASHBOARD_SOURCE).toContain("(ref.marketCap != null ? (ref.marketCapBucket ? '  |  ' : '') + estUsd(ref.marketCap) : '')");
+    // Ticker stats and market-cap metadata use the shared wide separator.
+    expect(DASHBOARD_SOURCE).toContain("fmtCount(s.totalTrades || 0) + ' trades' + SEP_DOT + fmtCount(s.memberCount || 0) + ' politicians' + SEP_DOT + estUsd(s.estVolumeUsd) + ' approx. volume' + SEP_DOT");
+    expect(DASHBOARD_SOURCE).toContain("(ref.marketCap != null ? (ref.marketCapBucket ? SEP_DOT : '') + estUsd(ref.marketCap) : '')");
+    expect(DASHBOARD_SOURCE).toContain("r.st ? '<span class=\"muted\"> · ' + esc(r.st) + '</span>' : ''");
   });
 });
 
@@ -5882,7 +5882,7 @@ describe('web blocking defects (audited)', () => {
     // Politician drawer follows the shared window/chamber/party/side chips.
     expect(DASHBOARD_SOURCE).toContain("'member/' + encodeURIComponent(filerId) + '?' + trParams()");
     // Asset drawer subtitle carries the same window as its KPI section.
-    expect(DASHBOARD_SOURCE).toContain("' approx. volume  |  ' + esc(tickerWindowLabel)");
+    expect(DASHBOARD_SOURCE).toContain("' approx. volume' + SEP_DOT + esc(tickerWindowLabel)");
     // Company drawer + Trends card: executive is in the default corpus, so
     // "Congressional" / "Congress Is Trading" would mislabel the numbers.
     expect(DASHBOARD_SOURCE).toContain('<h3>Activity (\' + esc(tickerWindowLabel) + \')</h3>');
