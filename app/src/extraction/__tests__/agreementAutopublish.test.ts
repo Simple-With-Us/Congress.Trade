@@ -1,9 +1,12 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { _resetSwallowDedupForTests } from '../../shared/log.ts';
 import { PDFDocument } from 'pdf-lib';
 import { maybeRunAgreementAutopublish, handleAgreementCheck } from '../agreement.ts';
 import { clearResolverCache } from '../normalizer.ts';
+import * as decisionsModule from '../../shared/ingestionDecisions.ts';
 
 beforeEach(() => {
+  _resetSwallowDedupForTests();
   clearResolverCache();
 });
 
@@ -28,7 +31,7 @@ async function validPdfArrayBuffer(): Promise<ArrayBuffer> {
 
 const ROW_AAPL = '[{"ticker":"AAPL","assetName":"Apple Inc.","txDate":"2026-06-19","txType": "B","amountRange":"$1,001 - $15,000","isOption":false,"capGainsOver200":false,"confidence":0.9}]';
 
-function makeEnv(flag: string | undefined) {
+function makeEnv(flag: string | undefined, atAttemptCap = false, outOfBudget = false) {
   const inserted: unknown[][] = [];
   const attempted: string[] = [];
   const resolved: string[] = [];
@@ -53,6 +56,9 @@ function makeEnv(flag: string | undefined) {
               agreement_claimed_at: review.claimedAt,
             } as T;
           }
+          if (atAttemptCap && /SELECT payload, review_revision FROM review_queue/i.test(sql)) {
+            return { payload: null, review_revision: 0 } as T;
+          }
           return null as T | null;
         },
         async all<T>() {
@@ -63,6 +69,9 @@ function makeEnv(flag: string | undefined) {
           return { results: [] as T[] };
         },
         async run() {
+          if (outOfBudget && /UPDATE llm_budget SET reads = reads \+ \?/i.test(sql)) {
+            return { success: true, meta: { changes: 0 } };
+          }
           if (/SET agreement_attempts = \?,\s*agreement_tier = \?/i.test(sql)) {
             const [nextAttempts, tier, , token, claimedAt, docId, expectedToken, observedAttempts, max] = this.params as [number, number, string, string, string, string, string, number, number];
             if (review.resolved === 0 && review.token === expectedToken && review.attempts === observedAttempts && review.attempts < max) {
@@ -112,6 +121,25 @@ function makeEnv(flag: string | undefined) {
             }
             return { success: true, meta: { changes: 0 } };
           }
+          if (atAttemptCap && /SET agreement_attempts = MAX\(COALESCE\(agreement_attempts, 0\), \?\),\s*agreement_next_attempt_at = NULL/i.test(sql)) {
+            const [max, , expectedToken] = this.params as [number, string, string];
+            if (review.token === expectedToken) {
+              review.attempts = Math.max(review.attempts, max);
+              review.token = null;
+              review.claimedAt = null;
+              review.nextAttemptAt = null;
+            }
+            return { success: true, meta: { changes: 1 } };
+          }
+          if (/SET agreement_attempts = MAX\(COALESCE\(agreement_attempts, 0\) - 1, 0\),\s*agreement_next_attempt_at = \?/i.test(sql)) {
+            const [nextAttemptAt, , expectedToken] = this.params as [string | null, string, string];
+            if (review.token !== expectedToken) return { success: true, meta: { changes: 0 } };
+            review.attempts = Math.max(review.attempts - 1, 0);
+            review.nextAttemptAt = nextAttemptAt;
+            review.token = null;
+            review.claimedAt = null;
+            return { success: true, meta: { changes: 1 } };
+          }
           if (/SET agreement_next_attempt_at = \?, agreement_claim_token = NULL/i.test(sql)) {
             const [nextAttemptAt, , expectedToken] = this.params as [string, string, string];
             if (review.token === expectedToken) {
@@ -130,6 +158,7 @@ function makeEnv(flag: string | undefined) {
 
   const env = {
     AGREEMENT_AUTOPUBLISH_ENABLED: flag,
+    ...(atAttemptCap ? { AGREEMENT_MAX_ATTEMPTS: '1' } : {}),
     ANTHROPIC_API_KEY: 'k', OPENAI_API_KEY: 'k', GEMINI_API_KEY: 'k', MISTRAL_API_KEY: 'k',
     AGREEMENT_HOUSE_MODEL_C: 'openai:gpt-4o',
     AGREEMENT_HOUSE_MODEL_D: 'anthropic:claude-sonnet-5',
@@ -263,6 +292,38 @@ describe('handleAgreementCheck (queue consumer)', () => {
     expect(review.attempts).toBe(1);
     expect(review.nextAttemptAt).toEqual(expect.any(String));
     expect(review.token).toBeNull();
+  });
+
+  it('rolls back the unspent attempt and backs off when the daily budget is exhausted at the cap', async () => {
+    const { env, inserted, review } = makeEnv('true', true, true);
+    await expect(handleAgreementCheck(env, 'H-AP-1', 'raw/H-AP-1')).resolves.toMatchObject({
+      outcome: 'skipped', reason: 'llm_budget_exhausted',
+    });
+    expect(inserted).toHaveLength(0);
+    expect(review).toMatchObject({ attempts: 0, token: null, claimedAt: null, nextAttemptAt: expect.any(String) });
+  });
+
+  it('clears the terminal claim and rethrows the original error when review handling rejects', async () => {
+    const { env, review } = makeEnv('true', true);
+    const original = new Error('R2 unavailable');
+    (env as unknown as { RAW_FILES: { get: () => Promise<never> } }).RAW_FILES = {
+      get: async () => { throw original; },
+    };
+    const audit = vi.spyOn(decisionsModule, 'recordIngestionDecision').mockRejectedValueOnce(new Error('private review detail'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(handleAgreementCheck(env, 'H-AP-1', 'raw/H-AP-1')).rejects.toBe(original);
+      expect(audit).toHaveBeenCalledOnce();
+      expect(review).toMatchObject({ attempts: 1, token: null, claimedAt: null, nextAttemptAt: null });
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      expect(lines.filter((line) => line.startsWith('{')).map((line) => JSON.parse(line))).toContainEqual(
+        expect.objectContaining({ component: 'extraction', event: 'terminal-review-update', errorKind: 'Error' }),
+      );
+      expect(lines.join('\n')).not.toContain('private review detail');
+    } finally {
+      audit.mockRestore();
+      warn.mockRestore();
+    }
   });
 
   it('releases the rotated claim for retry when an unexpected handler error throws', async () => {

@@ -19,6 +19,7 @@
  */
 
 import type { Env, Filing } from '../shared/types.ts';
+import { logSwallowed } from '../shared/log.ts';
 import { IngestRetryError } from '../ingestion/fetcher.ts';
 import { resolveSecrets } from '../secrets/infisical.ts';
 import {
@@ -262,7 +263,7 @@ export class ConfiguredVisionExtractor implements Extractor {
           source: 'pipeline',
           reason: 'provider_health_overlay',
           payload: overlayPayload,
-        }).catch(() => {});
+        }).catch((err) => { logSwallowed('extraction', 'provider-substitution-audit', err); });
       }
 
       const effectiveLabel = candidateLabel(effective);

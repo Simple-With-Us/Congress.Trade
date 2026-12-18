@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetSwallowDedupForTests } from '../../shared/log.ts';
 import type { Env, Filing } from '../../shared/types.ts';
+import * as pushover from '../../shared/pushover.ts';
 
 const unpdfMocks = vi.hoisted(() => ({
   getDocumentProxy: vi.fn().mockResolvedValue({ numPages: 5 }),
@@ -41,6 +43,7 @@ const filing = (): Filing => ({
 
 const env = { OPENROUTER_API_KEY: 'test-key' } as unknown as Env;
 
+beforeEach(() => _resetSwallowDedupForTests());
 afterEach(() => vi.unstubAllGlobals());
 
 describe('OpenRouterVisionExtractor', () => {
@@ -689,6 +692,34 @@ describe('OpenRouterVisionExtractor OpenRouter features', () => {
     expect(lastRequestBody(fetchMock, 0).plugins).toContainEqual({ id: 'file-parser', pdf: { engine: 'mistral-ocr' } });
     expect(lastRequestBody(fetchMock, 1).plugins).toEqual([{ id: 'response-healing' }]);
     expect(result.transactions).toEqual([]);
+  });
+
+  it('still uses the backup key when the budget alert rejects', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('budget limit', { status: 402 }))
+      .mockResolvedValueOnce(okPayload());
+    vi.stubGlobal('fetch', fetchMock);
+    const alert = vi.spyOn(pushover, 'sendPushover').mockRejectedValueOnce(new Error('private alert detail'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const ex = new OpenRouterVisionExtractor({ ...env, OPENROUTER_BACKUP_API_KEY: 'backup-test' }, {
+        model: 'anthropic/claude-sonnet-5',
+      });
+      const bytes = new TextEncoder().encode('x').buffer as ArrayBuffer;
+      await expect(ex.extract({ filing: filing(), bytes })).resolves.toMatchObject({ transactions: [] });
+      expect(alert).toHaveBeenCalledOnce();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(new Headers(fetchMock.mock.calls[1][1].headers).get('authorization')).toBe('Bearer backup-test');
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      const diagnostic = lines.filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
+      expect(diagnostic).toContainEqual(expect.objectContaining({
+        level: 'warn', component: 'extraction', event: 'budget-alert-send', errorKind: 'Error',
+      }));
+      expect(lines.join('\n')).not.toContain('private alert detail');
+    } finally {
+      alert.mockRestore();
+      warn.mockRestore();
+    }
   });
 
   it('reuses stored file annotations and skips the parser plugin', async () => {
