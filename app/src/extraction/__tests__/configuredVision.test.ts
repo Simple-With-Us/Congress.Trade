@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { _resetSwallowDedupForTests } from '../../shared/log.ts';
 import type { Env, Filing } from '../../shared/types.ts';
 import * as decisionsModule from '../../shared/ingestionDecisions.ts';
 import type { Extractor, ExtractorInput, ExtractorResult } from '../../extractors/types.ts';
@@ -97,6 +98,7 @@ const LEGACY_RESULT: ExtractorResult = {
 };
 
 beforeEach(() => {
+  _resetSwallowDedupForTests();
   mocks.runCandidateOnDoc.mockReset();
 });
 

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetSwallowDedupForTests } from '../../shared/log.ts';
 import type { Env, Filing } from '../../shared/types.ts';
 import * as pushover from '../../shared/pushover.ts';
 
@@ -42,6 +43,7 @@ const filing = (): Filing => ({
 
 const env = { OPENROUTER_API_KEY: 'test-key' } as unknown as Env;
 
+beforeEach(() => _resetSwallowDedupForTests());
 afterEach(() => vi.unstubAllGlobals());
 
 describe('OpenRouterVisionExtractor', () => {
