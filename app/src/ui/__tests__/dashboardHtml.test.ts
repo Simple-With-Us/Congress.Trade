@@ -5173,9 +5173,9 @@ describe('MONET web punch list 2 (LANE W1)', () => {
     expect(DASHBOARD_SOURCE).not.toContain('<option value="">Any $</option>');
   });
 
-  it('#12 uses "  |  " (two spaces + pipe) for feed table separators; cards use the iOS middle-dot line', () => {
-    // Desktop table cells keep the owner-approved pipe pairing.
-    expect(DASHBOARD_SOURCE).toContain("(r.st ? '<span class=\"muted\">  |  ' + esc(r.st) + '</span>' : '')");
+  it('#12 uses a middle dot for member/state and keeps the other table and card separators', () => {
+    // Member/state uses a tight middle dot. Desktop ticker and tier keep their pipe pairing.
+    expect(DASHBOARD_SOURCE).toContain("(r.st ? '<span class=\"muted\"> · ' + esc(r.st) + '</span>' : '')");
     expect(DASHBOARD_SOURCE).toContain("esc((r.ticker ? r.ticker + '  |  ' : '') + (nm || ''))");
     expect(DASHBOARD_SOURCE).toContain("esc(tier.title + '  |  ' + text)");
     // Mobile cards follow iOS TradeCard: "Chamber · Name · D-ST".
@@ -5194,7 +5194,6 @@ describe('MONET web punch list 2 (LANE W1)', () => {
     // Ticker stats and market-cap metadata use the shared wide separator.
     expect(DASHBOARD_SOURCE).toContain("fmtCount(s.totalTrades || 0) + ' trades' + SEP_DOT + fmtCount(s.memberCount || 0) + ' politicians' + SEP_DOT + estUsd(s.estVolumeUsd) + ' approx. volume' + SEP_DOT");
     expect(DASHBOARD_SOURCE).toContain("(ref.marketCap != null ? (ref.marketCapBucket ? SEP_DOT : '') + estUsd(ref.marketCap) : '')");
-    expect(DASHBOARD_SOURCE).toContain("r.st ? '<span class=\"muted\"> · ' + esc(r.st) + '</span>' : ''");
   });
 });
 
