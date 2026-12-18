@@ -987,7 +987,7 @@ function isAuthError(e) { return !!(e && e.isAuth); }
 function memberCellHtml(r) {
   var nameClass = (r.member || '').length > 28 ? 'fit-xs' : (r.member || '').length > 22 ? 'fit-sm' : '';
   return '<div class="member-cell">' + memberAvatarHtml(r.member, r.photoUrl, r.party || r.partyBucket, true) +
-    '<div class="' + nameClass + '" title="' + esc(r.member) + '">' + esc(fmtName(r.member)) + (r.st ? '<span class="muted">  |  ' + esc(r.st) + '</span>' : '') + '</div>' +
+    '<div class="' + nameClass + '" title="' + esc(r.member) + '">' + esc(fmtName(r.member)) + (r.st ? '<span class="muted"> · ' + esc(r.st) + '</span>' : '') + '</div>' +
     ownerBadgeHtml(r.owner) + '</div>';
 }
 /* Owner punch list #16: a minority of filings report the bare, unhelpful
@@ -9038,7 +9038,7 @@ function companySectionHtml(ref) {
     return '<div class="def-item"><span class="def-k">' + esc(label) + '</span><span class="def-v">' + val + '</span></div>';
   }
   var mcap = (ref.marketCapBucket ? esc(ownerLabel(ref.marketCapBucket)) : '') +
-    (ref.marketCap != null ? (ref.marketCapBucket ? '  |  ' : '') + estUsd(ref.marketCap) : '');
+    (ref.marketCap != null ? (ref.marketCapBucket ? SEP_DOT : '') + estUsd(ref.marketCap) : '');
   var html =
     item('Sector', ref.sector ? esc(ref.sector) : '') +
     item('Industry', ref.industry ? esc(ref.industry) : '') +
@@ -9173,7 +9173,7 @@ function openAsset(ticker) {
       drawerCompanyTitle(d.ticker, companyName || d.ticker) +
 	      // These come from the windowed stats block, same as the KPI strip below —
 	      // name the window here too so the subtitle is not read as an all-time total.
-	      '<p class="dsub">' + fmtCount(s.totalTrades || 0) + ' trades  |  ' + fmtCount(s.memberCount || 0) + ' politicians  |  ' + estUsd(s.estVolumeUsd) + ' approx. volume  |  ' + esc(tickerWindowLabel) + '</p>' +
+	      '<p class="dsub">' + fmtCount(s.totalTrades || 0) + ' trades' + SEP_DOT + fmtCount(s.memberCount || 0) + ' politicians' + SEP_DOT + estUsd(s.estVolumeUsd) + ' approx. volume' + SEP_DOT + esc(tickerWindowLabel) + '</p>' +
       '<div class="drawer-section first"><h3>Company</h3>' + companySectionHtml(d.ref) + '</div>' +
       '<div class="drawer-section"><h3>Activity (' + esc(tickerWindowLabel) + ')</h3><div class="grid-cards">' +
 	        kpi('Trades', s.totalTrades || 0) + kpi('Politicians', s.memberCount || 0) + kpiInfo('Approx. Volume', estUsd(s.estVolumeUsd), EST_VOLUME_TIP, null, optionFootnote(s.optionCount)) +
