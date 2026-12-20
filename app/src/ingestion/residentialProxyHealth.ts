@@ -12,6 +12,7 @@ import {
   BROWSER_HEADERS,
   CookieJar,
   looksLikeSenateAgreementWall,
+  looksLikeSenateBotChallenge,
   parseCsrfMiddlewareToken,
   SENATE_SEARCH,
 } from './senateSource.ts';
@@ -427,11 +428,10 @@ export const SENATE_EFD_LANDING_HEADERS: Readonly<Record<string, string>> = {
   'sec-fetch-user': '?1',
   'upgrade-insecure-requests': '1',
 };
+// No sec-fetch-* on the agreement POST, matching establishSenateSession:
+// since 2026-12-20 those headers draw Akamai's 200 JavaScript challenge.
 export const SENATE_EFD_AGREEMENT_HEADERS: Readonly<Record<string, string>> = {
   'content-type': 'application/x-www-form-urlencoded',
-  'sec-fetch-dest': 'document',
-  'sec-fetch-mode': 'navigate',
-  'sec-fetch-site': 'same-origin',
 };
 
 /** eFD pages we classify are small; cap what we scan and keep. */
@@ -541,6 +541,9 @@ export async function probeSenateEfdThroughProxy(
     if (agree.status === 200) {
       if (looksLikeSenateAgreementWall(agreeBody)) {
         return { ...base, ok: false, state: 'degraded', status: 200, step, error: 'eFD still shows the agreement form' };
+      }
+      if (looksLikeSenateBotChallenge(agreeBody)) {
+        return { ...base, ok: false, state: 'degraded', status: 200, step, error: 'eFD answered with a bot challenge page' };
       }
       return { ...base, ok: true, state: 'ok', status: 200, step, error: null };
     }

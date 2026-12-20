@@ -115,6 +115,29 @@ describe('probeSenateEfdThroughProxy (CT-2416)', () => {
     expect(redirected).toMatchObject({ ok: true, state: 'ok', status: 303 });
   });
 
+  it('does not report ok on a 200 Akamai bot challenge page', async () => {
+    const challenge = '<html><body><div id="sec-if-cpt-container"><div class="behavioral-content">'
+      + '<div id="sec-bc-text-container">Please wait</div></div></div></body></html>';
+    const rec = await probeSenateEfdThroughProxy(PROXY, efdFetch(() => new Response(challenge, { status: 200 })), 1000);
+    expect(rec).toMatchObject({ ok: false, state: 'degraded', status: 200, error: 'eFD answered with a bot challenge page' });
+  });
+
+  it('sends no sec-fetch-* headers on the agreement POST', async () => {
+    let agreeHeaders: Headers | null = null;
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === SENATE_SEARCH) {
+        return new Response(LANDING, { status: 200, headers: { 'set-cookie': 'csrftoken=c; Path=/' } });
+      }
+      agreeHeaders = new Headers(init?.headers);
+      return new Response('', { status: 302 });
+    }) as typeof fetch;
+    await probeSenateEfdThroughProxy(PROXY, fetchImpl, 1000);
+    expect(agreeHeaders).not.toBeNull();
+    for (const name of ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site']) {
+      expect(agreeHeaders!.has(name)).toBe(false);
+    }
+  });
+
   it('is degraded when the landing page has no csrf token', async () => {
     const fetchImpl = (async () => new Response('<html></html>', { status: 200 })) as typeof fetch;
     const rec = await probeSenateEfdThroughProxy(PROXY, fetchImpl, 1000);
