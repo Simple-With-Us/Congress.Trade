@@ -5191,8 +5191,10 @@ describe('MONET web punch list 2 (LANE W1)', () => {
     // openTrade's identity card keeps the pairing in its hover title (the
     // duplicate "in TKR | Company" hero line is gone — see the identity test).
     expect(DASHBOARD_SOURCE).toContain("esc((displayTicker ? displayTicker + '  |  ' : '') + assetLabel)");
-    // Ticker stats and market-cap metadata use the shared wide separator.
-    expect(DASHBOARD_SOURCE).toContain("fmtCount(s.totalTrades || 0) + ' trades' + SEP_DOT + fmtCount(s.memberCount || 0) + ' politicians' + SEP_DOT + estUsd(s.estVolumeUsd) + ' approx. volume' + SEP_DOT");
+    // Stick ticker stats bullets to the preceding value at narrow widths.
+    // Market-cap metadata keeps the shared wide separator.
+    expect(DASHBOARD_SOURCE).toContain("var DRAWER_STAT_SEP = '\\u00a0\\u00a0• ';");
+    expect(DASHBOARD_SOURCE).toContain("fmtCount(s.totalTrades || 0) + ' trades' + DRAWER_STAT_SEP + fmtCount(s.memberCount || 0) + ' politicians' + DRAWER_STAT_SEP + estUsd(s.estVolumeUsd) + ' approx. volume' + DRAWER_STAT_SEP");
     expect(DASHBOARD_SOURCE).toContain("(ref.marketCap != null ? (ref.marketCapBucket ? SEP_DOT : '') + estUsd(ref.marketCap) : '')");
   });
 });
@@ -5881,7 +5883,7 @@ describe('web blocking defects (audited)', () => {
     // Politician drawer follows the shared window/chamber/party/side chips.
     expect(DASHBOARD_SOURCE).toContain("'member/' + encodeURIComponent(filerId) + '?' + trParams()");
     // Asset drawer subtitle carries the same window as its KPI section.
-    expect(DASHBOARD_SOURCE).toContain("' approx. volume' + SEP_DOT + esc(tickerWindowLabel)");
+    expect(DASHBOARD_SOURCE).toContain("' approx. volume' + DRAWER_STAT_SEP + esc(tickerWindowLabel)");
     // Company drawer + Trends card: executive is in the default corpus, so
     // "Congressional" / "Congress Is Trading" would mislabel the numbers.
     expect(DASHBOARD_SOURCE).toContain('<h3>Activity (\' + esc(tickerWindowLabel) + \')</h3>');

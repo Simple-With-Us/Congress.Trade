@@ -8255,6 +8255,8 @@ function setPricingProof() {
    of the previous line.  The " / " inside a buys/sells pair keeps its two
    NBSPs, so the pair reads tighter than the gaps between stats. */
 var SEP_DOT = '\u00a0\u00a0 •\u00a0\u00a0\u00a0';
+// Let a narrow drawer break after a stats bullet, not before it.
+var DRAWER_STAT_SEP = '\u00a0\u00a0• ';
 /* "total volume ~$X" for the top-right of a flow row (items are HTML). */
 function totalVolumeHtml(n) { return '<span class="fval-k">total volume</span> ' + estUsd(n); }
 /* Stats line under a flow bar: each stat is its own flex item and the free
@@ -9173,7 +9175,7 @@ function openAsset(ticker) {
       drawerCompanyTitle(d.ticker, companyName || d.ticker) +
 	      // These come from the windowed stats block, same as the KPI strip below —
 	      // name the window here too so the subtitle is not read as an all-time total.
-	      '<p class="dsub">' + fmtCount(s.totalTrades || 0) + ' trades' + SEP_DOT + fmtCount(s.memberCount || 0) + ' politicians' + SEP_DOT + estUsd(s.estVolumeUsd) + ' approx. volume' + SEP_DOT + esc(tickerWindowLabel) + '</p>' +
+	      '<p class="dsub">' + fmtCount(s.totalTrades || 0) + ' trades' + DRAWER_STAT_SEP + fmtCount(s.memberCount || 0) + ' politicians' + DRAWER_STAT_SEP + estUsd(s.estVolumeUsd) + ' approx. volume' + DRAWER_STAT_SEP + esc(tickerWindowLabel) + '</p>' +
       '<div class="drawer-section first"><h3>Company</h3>' + companySectionHtml(d.ref) + '</div>' +
       '<div class="drawer-section"><h3>Activity (' + esc(tickerWindowLabel) + ')</h3><div class="grid-cards">' +
 	        kpi('Trades', s.totalTrades || 0) + kpi('Politicians', s.memberCount || 0) + kpiInfo('Approx. Volume', estUsd(s.estVolumeUsd), EST_VOLUME_TIP, null, optionFootnote(s.optionCount)) +
