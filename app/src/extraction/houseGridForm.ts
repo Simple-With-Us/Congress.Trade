@@ -120,7 +120,7 @@ export interface HouseGridPageInput {
   page?: number;
 }
 
-export type GridFormKind = 'schedule' | 'official';
+export type GridFormKind = 'schedule' | 'official' | 'checkbox';
 
 export interface ColumnFit {
   templateIndex: number;
@@ -961,6 +961,8 @@ export function planHouseGridColumns(image: GrayImage): ColumnFit | null {
   );
   const official = fitOfficialPtrLines(primaryLines);
   if (official) return official;
+  const checkbox = fitCheckboxPtrLines(longVerticalRules(image));
+  if (checkbox) return checkbox;
   const primary = fitColumnLines(primaryLines);
   if (primary && primary.inliers >= GRID_MIN_INLIERS) return primary;
   const fallbackLines = detectVerticalLines(
@@ -1291,6 +1293,7 @@ export function layoutHouseGridRows(
   fit: ColumnFit,
 ): { bands: Array<{ y0: number; y1: number }>; sectionBars: number } {
   if (fit.kind === 'official') return officialPtrRowBands(image, fit.xs);
+  if (fit.kind === 'checkbox') return { bands: checkboxPtrRowBands(image, fit.xs), sectionBars: 0 };
   return rowBands(image, fit.xs);
 }
 
@@ -1304,7 +1307,7 @@ export function shouldSkipHouseGridCover(
   sectionBars: number,
   kind: GridFormKind = 'schedule',
 ): boolean {
-  if (kind === 'official') return false;
+  if (kind === 'official' || kind === 'checkbox') return false;
   return sectionBars === 0 && hasEarlyHorizontalRule(image, xs);
 }
 
@@ -1655,6 +1658,7 @@ function pageRows(page: HouseGridPageInput, dateContext: GridFormDateContext): {
 } {
   const empty = { detected: false, transactions: [], markedCells: 0, markCells: 0 };
   const fit = planHouseGridColumns(page.image);
+  if (fit && fit.kind === 'checkbox') return checkboxPageRows(page, fit, dateContext);
   if (!fit || fit.xs.length < 21) return empty;
   const laidOut = layoutHouseGridRows(page.image, fit);
   // The attached schedule's cover prints a sample grid under the filer block
@@ -1808,4 +1812,499 @@ export function readHouseGridForm(
     markedCells,
     markCells,
   };
+}
+
+// ---------------------------------------------------------------------------
+// 20-rule House PTR with printed checkboxes (portrait H-2026-9116446/47/48,
+// landscape H-2026-9116449): owner, asset, Purchase, Sale, Partial Sale,
+// Exchange, trade date, notification date, brackets A-K. Mirrors the
+// server_cpu reader in services/scan-cpu-worker/gridform.py.
+// ---------------------------------------------------------------------------
+
+/** Templates measured at 200 DPI: portrait, then landscape. */
+export const CHECKBOX_PTR_TEMPLATES: readonly (readonly number[])[] = [
+  [154, 199, 516, 567, 615, 664, 712, 810, 921, 981, 1041, 1101, 1161, 1221, 1281, 1341, 1401, 1461, 1521, 1581],
+  [154, 207, 611, 683, 754, 826, 902, 1092, 1269, 1333, 1398, 1462, 1527, 1590, 1653, 1717, 1782, 1846, 1910, 1970],
+];
+export const CHECKBOX_PTR_MIN_HITS = 18;
+const CHECKBOX_PTR_TOLERANCE = 10;
+const CHECKBOX_MARK_MIN = 0.19;
+const CHECKBOX_MARK_GAP = 0.08;
+const CHECKBOX_TYPE_COLUMNS: ReadonlyArray<readonly [number, TxType]> = [[2, 'B'], [3, 'S'], [4, 'S'], [5, 'E']];
+const CHECKBOX_PARTIAL_INDEX = 2;
+const CHECKBOX_AMOUNT_START = 8;
+const CHECKBOX_AMOUNTS: ReadonlyArray<readonly [string, number | null, number | null]> = [
+  ['A', 1001, 15000], ['B', 15001, 50000], ['C', 50001, 100000], ['D', 100001, 250000],
+  ['E', 250001, 500000], ['F', 500001, 1000000], ['G', 1000001, 5000000], ['H', 5000001, 25000000],
+  ['I', 25000001, 50000000], ['J', 50000001, null], ['K', null, null],
+];
+
+/** Vertical rules at least minLength px tall. Checkbox sides are shorter and drop out. */
+export function longVerticalRules(image: GrayImage, minLength = 100): number[] {
+  const { width, height, pixels } = image;
+  const keep = new Uint8Array(width * height);
+  for (let x = 0; x < width; x += 1) {
+    let run = 0;
+    for (let y = 0; y <= height; y += 1) {
+      const dark = y < height && pixels[y * width + x] < 160;
+      if (dark) {
+        run += 1;
+        continue;
+      }
+      if (run >= minLength) {
+        for (let k = y - run; k < y; k += 1) keep[k * width + x] = 1;
+      }
+      run = 0;
+    }
+  }
+  const groups: number[][] = [];
+  for (let x = 0; x < width; x += 1) {
+    let count = 0;
+    for (let y = 0; y < height; y += 1) count += keep[y * width + x];
+    if (count / Math.max(1, height) <= 0.01) continue;
+    const last = groups[groups.length - 1];
+    if (last && x - last[last.length - 1] <= 5) last.push(x);
+    else groups.push([x]);
+  }
+  return groups.map((group) => Math.round(group.reduce((sum, value) => sum + value, 0) / group.length));
+}
+
+/** Fit a 20-rule checkbox PTR. Both outer rules must hit and 18 rules must land. */
+export function fitCheckboxPtrLines(detected: readonly number[]): ColumnFit | null {
+  if (detected.length < CHECKBOX_PTR_MIN_HITS) return null;
+  let best: { count: number; error: number; scale: number; offset: number; template: readonly number[]; index: number } | null = null;
+  for (let index = 0; index < CHECKBOX_PTR_TEMPLATES.length; index += 1) {
+    const tmpl = CHECKBOX_PTR_TEMPLATES[index];
+    for (const di of detected) {
+      for (const dj of detected) {
+        if (di === dj) continue;
+        for (let a = 0; a < tmpl.length; a += 1) {
+          for (let b = 0; b < tmpl.length; b += 1) {
+            if (a === b || tmpl[b] === tmpl[a]) continue;
+            const scale = (dj - di) / (tmpl[b] - tmpl[a]);
+            if (!(scale >= 0.5 && scale <= 1.6)) continue;
+            const offset = di - scale * tmpl[a];
+            let count = 0;
+            let error = 0;
+            let outerOk = true;
+            for (let t = 0; t < tmpl.length; t += 1) {
+              const predicted = offset + scale * tmpl[t];
+              let near = Number.POSITIVE_INFINITY;
+              for (const d of detected) near = Math.min(near, Math.abs(predicted - d));
+              if ((t === 0 || t === tmpl.length - 1) && near >= CHECKBOX_PTR_TOLERANCE) {
+                outerOk = false;
+                break;
+              }
+              if (near < CHECKBOX_PTR_TOLERANCE) {
+                count += 1;
+                error += near;
+              }
+            }
+            if (!outerOk) continue;
+            if (!best || count > best.count || (count === best.count && error < best.error)) {
+              best = { count, error, scale, offset, template: tmpl, index };
+            }
+          }
+        }
+      }
+    }
+  }
+  if (!best || best.count < CHECKBOX_PTR_MIN_HITS) return null;
+  return {
+    templateIndex: best.index,
+    scale: best.scale,
+    offset: best.offset,
+    xs: best.template.map((value) => Math.round(best!.offset + best!.scale * value)),
+    inliers: best.count,
+    kind: 'checkbox',
+  };
+}
+
+function clusterYs(values: readonly number[], gap: number): number[] {
+  const sorted = [...values].sort((a, b) => a - b);
+  const groups: number[][] = [];
+  for (const v of sorted) {
+    const last = groups[groups.length - 1];
+    if (last && v - last[last.length - 1] <= gap) last.push(v);
+    else groups.push([v]);
+  }
+  return groups.map((group) => Math.round(group.reduce((sum, value) => sum + value, 0) / group.length));
+}
+
+function longHorizontalRules(image: GrayImage, spans: ReadonlyArray<readonly [number, number]>): number[] {
+  const found: number[] = [];
+  for (const [rawX0, rawX1] of spans) {
+    const x0 = Math.max(0, rawX0);
+    const x1 = Math.min(image.width, rawX1);
+    if (x1 - x0 < 20) continue;
+    const ys: number[] = [];
+    for (let y = 0; y < image.height; y += 1) {
+      let best = 0;
+      let cur = 0;
+      for (let x = x0; x < x1; x += 1) {
+        cur = image.pixels[y * image.width + x] < 200 ? cur + 1 : 0;
+        if (cur > best) best = cur;
+      }
+      if (best > 0.8 * (x1 - x0)) ys.push(y);
+    }
+    found.push(...clusterYs(ys, 3));
+  }
+  return clusterYs(found, 4);
+}
+
+/** Row bands from rules across the asset and date columns (no checkbox edges there). */
+export function checkboxPtrRowBands(image: GrayImage, xs: readonly number[]): Array<{ y0: number; y1: number }> {
+  if (xs.length < 20) return [];
+  const rules = longHorizontalRules(image, [[xs[1] + 3, xs[2] - 3], [xs[6] + 3, xs[8] - 3]]);
+  const bands: Array<{ y0: number; y1: number }> = [];
+  for (let i = 1; i < rules.length; i += 1) {
+    if (rules[i] - rules[i - 1] >= 12) bands.push({ y0: rules[i - 1], y1: rules[i] });
+  }
+  if (bands.length < 2) return [];
+  const heights = bands.map((band) => band.y1 - band.y0);
+  const middle = medianNumber(heights);
+  const small = heights.filter((h) => h <= middle).sort((a, b) => a - b);
+  const pitch = small.length ? medianNumber(small) : 0;
+  if (pitch <= 0) return [];
+  const keep = bands.filter((band) => 0.5 * pitch <= band.y1 - band.y0 && band.y1 - band.y0 <= 1.45 * pitch);
+  const runs: Array<Array<{ y0: number; y1: number }>> = [];
+  let run: Array<{ y0: number; y1: number }> = [];
+  for (const band of keep) {
+    if (run.length && band.y0 - run[run.length - 1].y1 > 4) {
+      runs.push(run);
+      run = [];
+    }
+    run.push(band);
+  }
+  if (run.length) runs.push(run);
+  runs.sort((a, b) => b.length - a.length);
+  return runs[0] ?? [];
+}
+
+interface CellStats { x: number; y: number; w: number; h: number; area: number }
+
+function components(mask: Uint8Array, w: number, h: number): CellStats[] {
+  const seen = new Uint8Array(w * h);
+  const out: CellStats[] = [];
+  const stack: number[] = [];
+  for (let start = 0; start < w * h; start += 1) {
+    if (!mask[start] || seen[start]) continue;
+    seen[start] = 1;
+    stack.push(start);
+    let minX = w;
+    let maxX = -1;
+    let minY = h;
+    let maxY = -1;
+    let area = 0;
+    while (stack.length) {
+      const p = stack.pop()!;
+      const px = p % w;
+      const py = (p - px) / w;
+      area += 1;
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          if (!dx && !dy) continue;
+          const nx = px + dx;
+          const ny = py + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const q = ny * w + nx;
+          if (mask[q] && !seen[q]) {
+            seen[q] = 1;
+            stack.push(q);
+          }
+        }
+      }
+    }
+    out.push({ x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1, area });
+  }
+  return out;
+}
+
+/** Largest stroke inside the printed checkbox, ignoring its border (X or checkmark). */
+export function checkboxMarkScore(image: GrayImage, x0: number, y0: number, x1: number, y1: number): number {
+  const left = Math.max(0, x0);
+  const top = Math.max(0, y0);
+  const w = Math.min(image.width, x1) - left;
+  const h = Math.min(image.height, y1) - top;
+  if (w < 8 || h < 8) return 0;
+  const binary = new Uint8Array(w * h);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) binary[y * w + x] = image.pixels[(top + y) * image.width + left + x] < 150 ? 1 : 0;
+  }
+  let best: CellStats | null = null;
+  for (const c of components(binary, w, h)) {
+    if (c.w < 14 || c.h < 14) continue;
+    const touches = c.x === 0 || c.y === 0 || c.x + c.w >= w || c.y + c.h >= h;
+    if (touches && (c.w > 0.85 * w || c.h > 0.85 * h)) continue;
+    if (!best || c.area > best.area) best = c;
+  }
+  if (!best) return 0;
+  let { x, y } = best;
+  let bw = best.w;
+  let bh = best.h;
+  const touchesEdge = x === 0 || y === 0 || x + bw >= w || y + bh >= h;
+  if (touchesEdge && (bw > 0.85 * w || bh > 0.85 * h)) {
+    const cols = new Array<number>(w).fill(0);
+    const rows = new Array<number>(h).fill(0);
+    for (let yy = 0; yy < h; yy += 1) {
+      for (let xx = 0; xx < w; xx += 1) {
+        if (binary[yy * w + xx]) {
+          cols[xx] += 1;
+          rows[yy] += 1;
+        }
+      }
+    }
+    const innerC = cols.map((v, i) => [v, i] as const).filter(([v, i]) => v >= 0.5 * bh && 3 < i && i < w - 4).map(([, i]) => i);
+    const innerR = rows.map((v, i) => [v, i] as const).filter(([v, i]) => v >= 0.5 * bw && 3 < i && i < h - 4).map(([, i]) => i);
+    if (innerC.length >= 2 && innerR.length >= 2) {
+      x = innerC[0];
+      y = innerR[0];
+      bw = innerC[innerC.length - 1] - x + 1;
+      bh = innerR[innerR.length - 1] - y + 1;
+    }
+  }
+  const margin = Math.max(3, Math.round(Math.min(bw, bh) * 0.22));
+  const iw = bw - 2 * margin;
+  const ih = bh - 2 * margin;
+  if (iw <= 0 || ih <= 0) return 0;
+  const inner = new Uint8Array(iw * ih);
+  for (let yy = 0; yy < ih; yy += 1) {
+    for (let xx = 0; xx < iw; xx += 1) inner[yy * iw + xx] = binary[(y + margin + yy) * w + x + margin + xx];
+  }
+  for (let xx = 0; xx < iw; xx += 1) {
+    let sum = 0;
+    for (let yy = 0; yy < ih; yy += 1) sum += inner[yy * iw + xx];
+    if (sum >= 0.8 * ih) {
+      for (let k = Math.max(0, xx - 1); k <= Math.min(iw - 1, xx + 1); k += 1) {
+        for (let yy = 0; yy < ih; yy += 1) inner[yy * iw + k] = 0;
+      }
+    }
+  }
+  for (let yy = 0; yy < ih; yy += 1) {
+    let sum = 0;
+    for (let xx = 0; xx < iw; xx += 1) sum += inner[yy * iw + xx];
+    if (sum >= 0.8 * iw) {
+      for (let k = Math.max(0, yy - 1); k <= Math.min(ih - 1, yy + 1); k += 1) {
+        for (let xx = 0; xx < iw; xx += 1) inner[k * iw + xx] = 0;
+      }
+    }
+  }
+  const biggest = components(inner, iw, ih).reduce((max, c) => Math.max(max, c.area), 0);
+  return biggest / (iw * ih);
+}
+
+function classifyCheckboxMarks(types: readonly number[], amounts: readonly number[]): ClassifiedMarks {
+  const order = types.map((_, i) => i).sort((a, b) => types[b] - types[a]);
+  let txType: TxType | null = null;
+  let typeReason: GridTypeReason = 'unmarked';
+  let partial = false;
+  let typeScore = 0;
+  if (order.length && types[order[0]] >= CHECKBOX_MARK_MIN) {
+    const top = order[0];
+    const second = order.length > 1 ? order[1] : null;
+    typeScore = types[top];
+    const secondScore = second !== null ? types[second] : 0;
+    if (secondScore >= CHECKBOX_MARK_MIN && typeScore - secondScore < CHECKBOX_MARK_GAP) {
+      if (second !== null && new Set([top, second]).size === 2 && [top, second].every((i) => i === 1 || i === CHECKBOX_PARTIAL_INDEX)) {
+        txType = 'S';
+        typeReason = 'ok';
+        partial = true;
+      } else typeReason = 'ambiguous';
+    } else {
+      txType = CHECKBOX_TYPE_COLUMNS[top][1];
+      typeReason = 'ok';
+      partial = top === CHECKBOX_PARTIAL_INDEX;
+    }
+  }
+  const aOrder = amounts.map((_, i) => i).sort((a, b) => amounts[b] - amounts[a]);
+  let amountMin: number | null = null;
+  let amountMax: number | null = null;
+  let amountLetter: string | null = null;
+  let amountReason: GridAmountReason = 'unmarked';
+  let amountScore = 0;
+  if (aOrder.length && amounts[aOrder[0]] >= CHECKBOX_MARK_MIN) {
+    const top = aOrder[0];
+    amountScore = amounts[top];
+    const secondScore = aOrder.length > 1 ? amounts[aOrder[1]] : 0;
+    if (secondScore >= CHECKBOX_MARK_MIN && amountScore - secondScore < CHECKBOX_MARK_GAP) amountReason = 'ambiguous';
+    else {
+      [amountLetter, amountMin, amountMax] = CHECKBOX_AMOUNTS[top];
+      amountReason = 'ok';
+    }
+  }
+  return {
+    txType,
+    partial,
+    capGainsOver200: false,
+    amountMin,
+    amountMax,
+    amountLetter,
+    typeReason,
+    amountReason,
+    typeScore,
+    amountScore,
+  };
+}
+
+
+/** OCR'd "Periodic Transaction Report" page title, even badly garbled. */
+export function looksLikeCheckboxPtrTitle(asset: string): boolean {
+  const words = asset.toLowerCase().match(/[a-z]+/g) ?? [];
+  const letters = words.join('');
+  if (!letters || letters.length > 45) return false;
+  const hasReport = /r[e]?p[o0]?rt|rpt/.test(letters) || words.some((w) => editDistanceAtMost1(w, 'report'));
+  const hasPeriodic = words.some((w) => /^(?:peri|porl|perl|prlod|perlod)/.test(w) || editDistanceAtMost1(w, 'periodic'))
+    || /p[eo]?r[il]?od/.test(letters);
+  const hasTransaction = /tr[a-z]{0,3}s[a-z]?ti|trans/.test(letters);
+  return hasReport && (hasPeriodic || hasTransaction);
+}
+
+export function looksLikeCheckboxLabel(asset: string): boolean {
+  return /^(?:yes|no)$/.test(asset.toLowerCase().replace(/[^a-z]/g, ''));
+}
+
+const CHECKBOX_SAMPLE_DATES = new Set(['2012-08-14', '2020-02-05', '2020-05-02', '2024-02-05', '2024-03-07']);
+
+export function looksLikeCheckboxSampleRow(asset: string, tradeDate: string | null, notifDate: string | null): boolean {
+  const letters = asset.toLowerCase().replace(/[^a-z]/g, '').replace(/^(?:sp|jt|dc|wt)/, '');
+  if (/(?:mega|meg|mfg)co[a-z]?p/.test(letters) && (/exam/.test(letters) || /common/.test(letters) || letters.length <= 16)) return true;
+  return (tradeDate !== null && CHECKBOX_SAMPLE_DATES.has(tradeDate)) || (notifDate !== null && CHECKBOX_SAMPLE_DATES.has(notifDate));
+}
+
+function isoDay(iso: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return null;
+  const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isFinite(t) ? Math.round(t / 86_400_000) : null;
+}
+
+function withYear(iso: string, year: number): string {
+  return String(year).padStart(4, '0') + iso.slice(4);
+}
+
+/**
+ * A year digit misread ('26' as '28' or '01') shows up against the other date.
+ * Move it to the other date's year only if that leaves trade <= notification
+ * within 45 days; otherwise drop both rather than emit a wrong year.
+ */
+export function repairCheckboxYears(
+  tradeDate: string | null,
+  notifDate: string | null,
+): { tradeDate: string | null; notifDate: string | null } {
+  if (!tradeDate || !notifDate) return { tradeDate, notifDate };
+  const t = isoDay(tradeDate);
+  const n = isoDay(notifDate);
+  if (t === null || n === null) return { tradeDate, notifDate };
+  if (n - t >= 0 && n - t <= 45) return { tradeDate, notifDate };
+  const ty = Number(tradeDate.slice(0, 4));
+  const ny = Number(notifDate.slice(0, 4));
+  if (Math.abs(ty - ny) <= 1) return { tradeDate, notifDate };
+  const movedTrade = withYear(tradeDate, ny);
+  const mt = isoDay(movedTrade);
+  if (mt !== null && n - mt >= 0 && n - mt <= 45) return { tradeDate: movedTrade, notifDate };
+  const movedNotif = withYear(notifDate, ty);
+  const mn = isoDay(movedNotif);
+  if (mn !== null && mn - t >= 0 && mn - t <= 45) return { tradeDate, notifDate: movedNotif };
+  return { tradeDate: null, notifDate: null };
+}
+
+
+function checkboxPageRows(
+  page: HouseGridPageInput,
+  fit: ColumnFit,
+  dateContext: GridFormDateContext,
+): { detected: boolean; transactions: ParsedTx[]; markedCells: number; markCells: number } {
+  const xs = fit.xs;
+  const bands = checkboxPtrRowBands(page.image, xs);
+  const transactions: ParsedTx[] = [];
+  let markedCells = 0;
+  let markCells = 0;
+  const pageNum = page.page ?? 1;
+  for (const band of bands) {
+    const types = CHECKBOX_TYPE_COLUMNS.map(([c]) => checkboxMarkScore(page.image, xs[c] + 1, band.y0 + 1, xs[c + 1], band.y1));
+    const amounts = CHECKBOX_AMOUNTS.map((_, k) =>
+      checkboxMarkScore(page.image, xs[CHECKBOX_AMOUNT_START + k] + 1, band.y0 + 1, xs[CHECKBOX_AMOUNT_START + k + 1], band.y1)
+    );
+    const scores = [...types, ...amounts];
+    markCells += scores.length;
+    markedCells += scores.filter((score) => score >= CHECKBOX_MARK_MIN).length;
+    const marks = classifyCheckboxMarks(types, amounts);
+    const inBand = boxesInRow(page.boxes, band.y0, band.y1);
+    const asset = assetText(inBand, xs);
+    const ownerRead = readOwnerCell(page.image, xs[0], band.y0, xs[1], band.y1);
+    const textOwner = inBand
+      .filter((box) => box.x1 <= xs[1] + 12 && box.conf >= 0.4)
+      .map((box) => ownerFromText(box.text))
+      .find((owner): owner is Owner => owner !== null) ?? null;
+    let owner: Owner | null = (ownerRead.kind === 'code' ? ownerRead.owner : null) ?? textOwner;
+    let ownerUnread = false;
+    if (!owner && ownerRead.kind === 'blank') owner = 'self';
+    else if (!owner && ownerRead.kind === 'unread') ownerUnread = true;
+    // Date columns sit one rule earlier than on the 21-rule schedule.
+    let tradeDate: string | null = null;
+    let notifDate: string | null = null;
+    let tradeRaw: string | null = null;
+    let notifRaw: string | null = null;
+    for (const box of inBand) {
+      const iso = parseLooseDate(box.text);
+      if (!iso) continue;
+      const cx = (box.x0 + box.x1) / 2;
+      if (cx >= xs[6] - 8 && cx < xs[7]) {
+        if (!tradeDate) {
+          tradeDate = iso;
+          tradeRaw = box.text.trim();
+        }
+      } else if (cx >= xs[7] && cx <= xs[8] + 8) {
+        if (!notifDate) {
+          notifDate = iso;
+          notifRaw = box.text.trim();
+        }
+      }
+    }
+    const marked = marks.typeReason !== 'unmarked' || marks.amountReason !== 'unmarked';
+    if (!marked) continue;
+    if (looksLikeCheckboxPtrTitle(asset.text) || looksLikeCheckboxLabel(asset.text)) continue;
+    if (isOfficialGridChrome(asset.text, tradeDate) || looksLikeCheckboxSampleRow(asset.text, tradeDate, notifDate)) continue;
+    const repairedYears = repairCheckboxYears(tradeDate, notifDate);
+    const yearRepaired = repairedYears.tradeDate !== tradeDate || repairedYears.notifDate !== notifDate;
+    tradeDate = repairedYears.tradeDate;
+    notifDate = repairedYears.notifDate;
+    const dates = refineGridFormRowDates({ tradeDate, notifDate, tradeRaw, notifRaw }, dateContext);
+    tradeDate = dates.tradeDate;
+    notifDate = dates.notifDate;
+    const named = splitBareTicker(asset.text, 1);
+    const assetName = cleanGridAssetName(named.name) || named.name;
+    const notes: string[] = [`grid page ${pageNum}`, 'checkbox PTR form'];
+    if (marks.partial) notes.push('partial transaction box marked');
+    if (marks.typeReason === 'unmarked') notes.push('transaction type was not marked');
+    if (marks.typeReason === 'ambiguous') notes.push('transaction type marks were ambiguous');
+    if (marks.amountReason === 'unmarked') notes.push('no amount box marked');
+    if (marks.amountReason === 'ambiguous') notes.push('amount marks were ambiguous');
+    if (yearRepaired) notes.push('date year repair applied');
+    const warnings: NonNullable<ParsedTx['extractionWarnings']> = [];
+    if (marks.typeReason !== 'ok' || marks.txType === null) warnings.push('grid_type_unmarked');
+    if (ownerUnread) warnings.push('owner_unread');
+    transactions.push({
+      txDate: tradeDate,
+      owner,
+      assetName: assetName || asset.text || `(unreadable asset p${pageNum})`,
+      ticker: named.ticker,
+      assetType: null,
+      txType: marks.txType ?? ('' as TxType),
+      amountMin: marks.amountMin,
+      amountMax: marks.amountMax,
+      isOption: /^(?:PUT|CALL)\//i.test(asset.text),
+      capGainsOver200: false,
+      rawText: `${asset.text || '(unreadable)'} | type ${marks.txType ?? 'unmarked'} | amt ${marks.amountLetter ?? 'blank'}`,
+      supplementalText: notes.join('; '),
+      description: notifDate ? `date notified ${notifDate}` : null,
+      confidence: confidenceFor(marks, asset.conf, Boolean(tradeDate), dates.dateConfidenceOk, asset.text, ownerUnread),
+      ...(warnings.length ? { extractionWarnings: warnings } : {}),
+    });
+  }
+  return { detected: true, transactions, markedCells, markCells };
 }
