@@ -14,9 +14,9 @@
  *   - Dataset for the STOCK Act disclosure corpus, with its public RSS
  *     distribution and the Premium CSV export;
  *   - Person on a RESOLVED ?member= deep link (same SEOSOCIAL-06 rule as the
- *     OG cards: only a DB-confirmed filer earns branded markup), with sameAs
- *     to the canonical Biographical Directory entry — the query value IS the
- *     bioguide id, lookupMemberShareIdentity matches filers on it.
+ *     OG cards: only a DB-confirmed filer earns branded markup). Include a
+ *     Biographical Directory sameAs only for a BioGuide-shaped filer ID;
+ *     resolved internal route IDs are valid local URLs, not BioGuide IDs.
  *
  * Deliberately absent:
  *   - FAQPage: the site ships no FAQ / how-it-works copy to mark up (checked
@@ -36,7 +36,7 @@ export type JsonLdOptions = {
   memberDisplayName?: string | null;
   /** Formatted seat descriptor (e.g. "D-CA-11", "Treasury Secretary"). */
   memberDistrict?: string | null;
-  /** The bioguide id the member resolved from (already DB-confirmed). */
+  /** The DB-resolved filer route ID, which can be an internal slug. */
   memberBioguideId?: string | null;
 };
 
@@ -133,7 +133,7 @@ export function renderJsonLd(requestUrl: string, opts: JsonLdOptions = {}): stri
     const district = (opts.memberDistrict || '').trim();
     if (district) person.jobTitle = `U.S. Congress (${district})`;
     const bioguide = (opts.memberBioguideId || '').trim();
-    if (bioguide) {
+    if (/^[A-Z][0-9]{6}$/i.test(bioguide)) {
       person.sameAs = `https://bioguide.congress.gov/search/bio/${encodeURIComponent(bioguide)}`;
     }
     blocks.push(person);
