@@ -15,10 +15,12 @@ import {
   chooseParserEngine,
   gemini37FlashProviderPreference,
   isEngineOverrideRejection,
+  isParameterRoutingRejection,
   parseMaxPrice,
   prefersPageImages,
   supportsNativeVision,
   supportsStructuredOutputs,
+  supportsTemperature,
 } from '../openRouterVision.ts';
 
 const filing = (): Filing => ({
@@ -766,5 +768,90 @@ describe('OpenRouterVisionExtractor OpenRouter features', () => {
     });
     expect(result.modelVersion).toBe('google/gemini-3.5-flash-20260519');
     expect(result.providerRequestId).toBe('gen-9');
+  });
+});
+
+describe('supportsTemperature / GPT-6 native vision / parameter routing fallback', () => {
+  it('omits temperature for GPT-5+/6+ and Claude 5+ / Opus 4.7+ models', () => {
+    for (const m of [
+      'anthropic/claude-haiku-5.5',
+      '~anthropic/claude-haiku-latest',
+      'anthropic/claude-sonnet-5.5',
+      'anthropic/claude-opus-5.5',
+      'anthropic/claude-opus-4.8',
+      'openai/gpt-6-luna',
+      '~openai/gpt-luna-latest',
+      'openai/gpt-5.6-luna',
+      'openai/gpt-6.3-astra',
+    ]) {
+      expect(supportsTemperature(m), m).toBe(false);
+    }
+    for (const m of [
+      'anthropic/claude-haiku-4.5',
+      'google/gemini-3.5-flash-lite',
+      '~google/gemini-flash-latest',
+      'x-ai/grok-4.6',
+      'openai/gpt-4o',
+    ]) {
+      expect(supportsTemperature(m), m).toBe(true);
+    }
+  });
+
+  it('treats GPT-6 and gpt-*-latest models as native vision', () => {
+    expect(supportsNativeVision('openai/gpt-6-luna')).toBe(true);
+    expect(supportsNativeVision('~openai/gpt-luna-latest')).toBe(true);
+    expect(supportsNativeVision('openai/gpt-6.3-astra')).toBe(true);
+    expect(supportsNativeVision('anthropic/claude-haiku-5.5')).toBe(true);
+  });
+
+  it('classifies OpenRouter 404 parameter routing rejections', () => {
+    expect(
+      isParameterRoutingRejection(
+        404,
+        '{"error":{"message":"No endpoints found that can handle the requested parameters.","code":404}}',
+      ),
+    ).toBe(true);
+    expect(isParameterRoutingRejection(404, 'model not found')).toBe(false);
+    expect(isParameterRoutingRejection(500, 'No endpoints found that can handle the requested parameters')).toBe(false);
+  });
+
+  it('omits temperature in the request body for claude-haiku-5.5 and gpt-6-luna, keeps it for haiku-4.5', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okPayload())
+      .mockResolvedValueOnce(okPayload())
+      .mockResolvedValueOnce(okPayload());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const bytes = new TextEncoder().encode('x').buffer as ArrayBuffer;
+    await new OpenRouterVisionExtractor(env, { model: 'anthropic/claude-haiku-5.5' }).extract({ filing: filing(), bytes });
+    await new OpenRouterVisionExtractor(env, { model: 'openai/gpt-6-luna' }).extract({ filing: filing(), bytes });
+    await new OpenRouterVisionExtractor(env, { model: 'anthropic/claude-haiku-4.5' }).extract({ filing: filing(), bytes });
+
+    expect(lastRequestBody(fetchMock, 0)).not.toHaveProperty('temperature');
+    expect(lastRequestBody(fetchMock, 1)).not.toHaveProperty('temperature');
+    expect(lastRequestBody(fetchMock, 2).temperature).toBe(0);
+  });
+
+  it('retries once without temperature when OpenRouter returns 404 parameter routing rejection', async () => {
+    const err404 = new Response(
+      JSON.stringify({
+        error: {
+          message: 'No endpoints found that can handle the requested parameters.',
+          code: 404,
+        },
+      }),
+      { status: 404, statusText: 'Not Found' },
+    );
+    const fetchMock = vi.fn().mockResolvedValueOnce(err404).mockResolvedValueOnce(okPayload());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const bytes = new TextEncoder().encode('x').buffer as ArrayBuffer;
+    const ex = new OpenRouterVisionExtractor(env, { model: 'x-ai/grok-4.7' });
+    await ex.extract({ filing: filing(), bytes });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(lastRequestBody(fetchMock, 0).temperature).toBe(0);
+    expect(lastRequestBody(fetchMock, 1)).not.toHaveProperty('temperature');
   });
 });
