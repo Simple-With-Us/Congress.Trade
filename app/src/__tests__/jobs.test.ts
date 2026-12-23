@@ -58,6 +58,13 @@ vi.mock('../prices/service', async (importOriginal) => {
     backfillCurrentPricesFromEod: mocks.backfillCurrentPricesFromEod,
   };
 });
+vi.mock('../prices/notCovered', () => ({
+  markDisclosureUnsupportedPeerPrices: vi.fn(async () => ({ marked: 0, qualified: 0 })),
+  markStuckPeerPriceTickersNotCovered: vi.fn(async () => ({ marked: 0, qualified: 0 })),
+  recheckNotCoveredPeerPrices: vi.fn(async () => ({
+    checked: 0, repriced: 0, backfilled: 0, restamped: 0, errors: [], aborted: false,
+  })),
+}));
 vi.mock('../alerts/notify', () => ({
   notifyAdmin: mocks.notifyAdmin,
 }));
