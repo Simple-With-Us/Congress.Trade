@@ -71,6 +71,11 @@ type Client = {
   widenTradesWindow: () => void;
   loadPeopleDirectory: () => Promise<void>;
   loadAssetsDirectory: () => Promise<void>;
+  setDirectoryMode: (mode: string) => void;
+  sortPeopleDirectory: (key: string) => void;
+  filterPeopleDirectory: () => void;
+  restoreFiltersFromUrl: () => void;
+  syncDirectoryUrl: () => void;
 };
 
 let dom: JSDOM;
@@ -1201,5 +1206,70 @@ describe('CT-1620 directory loading skeletons', () => {
     expect(body.innerHTML).toContain('sk sk-line');
     expect(body.innerHTML).not.toContain('Loading directory');
     await p;
+  });
+});
+
+describe('directory URL state — branch and sort persistence (CT-1615)', () => {
+  it('writes branch and sort into the URL as they change', () => {
+    const doc = win.document;
+    (doc.getElementById('peopleQ') as HTMLInputElement).value = 'khanna';
+    client.setDirectoryMode('people');
+    let params = new URLSearchParams(win.location.search);
+    expect(params.get('dq')).toBe('khanna');
+    (doc.getElementById('peopleChamber') as HTMLSelectElement).value = 'senate';
+    client.filterPeopleDirectory();
+    params = new URLSearchParams(win.location.search);
+    expect(params.get('dch')).toBe('senate');
+    client.sortPeopleDirectory('name');
+    params = new URLSearchParams(win.location.search);
+    expect(params.get('dsort')).toBe('name:1');
+    client.sortPeopleDirectory('name');
+    params = new URLSearchParams(win.location.search);
+    expect(params.get('dsort')).toBe('name:-1');
+  });
+
+  it('restores mode, query, branch and sort from the URL', () => {
+    win.history.replaceState({}, '', '/?view=people&dmode=assets&dq=aapl&dch=house&dsort=members:-1');
+    client.restoreFiltersFromUrl();
+    const doc = win.document;
+    expect((doc.getElementById('peopleChamber') as HTMLSelectElement).value).toBe('house');
+    expect((doc.getElementById('peopleQ') as HTMLInputElement).value).toBe('aapl');
+    const globals = win as unknown as Record<string, unknown>;
+    expect(globals['DIRECTORY_MODE']).toBe('assets');
+    expect(globals['ASSETS_SORT']).toEqual({ key: 'members', dir: -1 });
+    client.syncDirectoryUrl();
+    const params = new URLSearchParams(win.location.search);
+    expect(params.get('dmode')).toBe('assets');
+    expect(params.get('dch')).toBe('house');
+    expect(params.get('dsort')).toBe('members:-1');
+  });
+});
+
+describe('primary tabs — modified clicks keep browser behaviour (CT-1619)', () => {
+  it('does not intercept a Ctrl+click on a tab', () => {
+    const trades = win.document.getElementById('tab-trades') as HTMLAnchorElement;
+    const ev = new win.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+    trades.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(win.document.getElementById('tab-trends')?.classList.contains('active')).toBe(true);
+  });
+
+  it('does not intercept a middle click on a tab', () => {
+    const trades = win.document.getElementById('tab-trades') as HTMLAnchorElement;
+    const ev = new win.MouseEvent('click', { bubbles: true, cancelable: true, button: 1 });
+    trades.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(win.document.getElementById('tab-trends')?.classList.contains('active')).toBe(true);
+  });
+
+  it('still switches the view on a plain click', () => {
+    const trades = win.document.getElementById('tab-trades') as HTMLAnchorElement;
+    const ev = new win.MouseEvent('click', { bubbles: true, cancelable: true });
+    trades.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(trades.classList.contains('active')).toBe(true);
+    const trends = win.document.getElementById('tab-trends') as HTMLAnchorElement;
+    trends.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(trends.classList.contains('active')).toBe(true);
   });
 });
