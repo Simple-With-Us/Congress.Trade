@@ -936,12 +936,393 @@ def _official_grid_chrome(asset: str, tx_date: Optional[str]) -> bool:
     return False
 
 
+
+# 20-rule House PTR with printed checkboxes: owner, asset, Purchase, Sale,
+# Partial Sale, Exchange, trade date, notification date, brackets A-K.
+# Measured at 200 DPI on H-2026-9116448 (portrait) and H-2026-9116449 (landscape).
+CHECKBOX_PTR_TEMPLATES: Tuple[Tuple[int, ...], ...] = (
+    (154, 199, 516, 567, 615, 664, 712, 810, 921, 981, 1041, 1101, 1161, 1221, 1281, 1341, 1401, 1461, 1521, 1581),
+    (154, 207, 611, 683, 754, 826, 902, 1092, 1269, 1333, 1398, 1462, 1527, 1590, 1653, 1717, 1782, 1846, 1910, 1970),
+)
+CHECKBOX_PTR_MIN_HITS = 18
+CHECKBOX_PTR_TOLERANCE = 10
+CHECKBOX_MARK_MIN = 0.19
+CHECKBOX_MARK_GAP = 0.08
+# Column index (left rule) of each checkbox column.
+CHECKBOX_TYPE_COLUMNS: Tuple[Tuple[int, str], ...] = ((2, "B"), (3, "S"), (4, "S"), (5, "E"))
+CHECKBOX_PARTIAL_COLUMN = 2  # index within CHECKBOX_TYPE_COLUMNS (column 4)
+CHECKBOX_AMOUNT_START = 8
+CHECKBOX_AMOUNTS: Tuple[Tuple[str, Optional[int], Optional[int]], ...] = (
+    ("A", 1001, 15000), ("B", 15001, 50000), ("C", 50001, 100000), ("D", 100001, 250000),
+    ("E", 250001, 500000), ("F", 500001, 1000000), ("G", 1000001, 5000000), ("H", 5000001, 25000000),
+    ("I", 25000001, 50000000), ("J", 50000001, None), ("K", None, None),
+)
+
+
+def long_vertical_rules(gray: np.ndarray, min_length: int = 100) -> List[int]:
+    """Vertical rules at least min_length px tall. Checkbox sides are shorter and drop out."""
+    binary = (gray < 160).astype(np.uint8)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, min_length))
+    opened = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
+    coverage = opened.mean(axis=0)
+    groups: List[List[int]] = []
+    for x in np.where(coverage > 0.01)[0].tolist():
+        if groups and x - groups[-1][-1] <= 5:
+            groups[-1].append(x)
+        else:
+            groups.append([x])
+    return [int(round(sum(group) / len(group))) for group in groups]
+
+
+def fit_checkbox_ptr_lines(detected: Sequence[int]) -> Optional[ColumnFit]:
+    """Fit a 20-rule checkbox PTR. Both outer rules must hit and 18 rules must land."""
+    if len(detected) < CHECKBOX_PTR_MIN_HITS:
+        return None
+    det = np.asarray([float(v) for v in detected], dtype=np.float64)
+    best: Optional[Tuple[int, float, float, float, Tuple[int, ...]]] = None
+    for template in CHECKBOX_PTR_TEMPLATES:
+        tmpl = np.asarray(template, dtype=np.float64)
+        for i in range(len(det)):
+            for j in range(len(det)):
+                if i == j:
+                    continue
+                for a in range(len(tmpl)):
+                    for b in range(len(tmpl)):
+                        if a == b or tmpl[b] == tmpl[a]:
+                            continue
+                        scale = (det[j] - det[i]) / (tmpl[b] - tmpl[a])
+                        if not (0.5 <= scale <= 1.6):
+                            continue
+                        offset = det[i] - scale * tmpl[a]
+                        near = np.abs(offset + scale * tmpl[:, None] - det[None, :]).min(axis=1)
+                        if near[0] >= CHECKBOX_PTR_TOLERANCE or near[-1] >= CHECKBOX_PTR_TOLERANCE:
+                            continue
+                        hit = near < CHECKBOX_PTR_TOLERANCE
+                        count = int(hit.sum())
+                        error = float(near[hit].sum())
+                        if best is None or count > best[0] or (count == best[0] and error < best[1]):
+                            best = (count, error, float(scale), float(offset), template)
+    if best is None or best[0] < CHECKBOX_PTR_MIN_HITS:
+        return None
+    count, _error, scale, offset, template = best
+    xs = [int(round(offset + scale * value)) for value in template]
+    return ColumnFit(scale, offset, xs, count, "checkbox")
+
+
+def _long_horizontal_rules(gray: np.ndarray, spans: Sequence[Tuple[int, int]]) -> List[int]:
+    found: List[int] = []
+    for x0, x1 in spans:
+        x0, x1 = max(0, x0), min(gray.shape[1], x1)
+        if x1 - x0 < 20:
+            continue
+        dark = gray[:, x0:x1] < 200
+        ys: List[int] = []
+        for y, row in enumerate(dark):
+            best = cur = 0
+            for v in row.tolist():
+                cur = cur + 1 if v else 0
+                best = max(best, cur)
+            if best > 0.8 * (x1 - x0):
+                ys.append(y)
+        found.extend(_cluster(ys, 3))
+    return sorted(_cluster(sorted(found), 4))
+
+
+def checkbox_ptr_row_bands(gray: np.ndarray, xs: Sequence[int]) -> List[Tuple[int, int]]:
+    """Row bands from rules across the asset and date columns (no checkbox edges there)."""
+    if len(xs) < 20:
+        return []
+    rules = _long_horizontal_rules(gray, ((xs[1] + 3, xs[2] - 3), (xs[6] + 3, xs[8] - 3)))
+    bands = [(a, b) for a, b in zip(rules, rules[1:]) if b - a >= 12]
+    if len(bands) < 2:
+        return []
+    heights = [b - a for a, b in bands]
+    # Data rows share a pitch; the column-header bands above are taller.
+    small = sorted(h for h in heights if h <= float(np.median(heights)))
+    pitch = float(np.median(small)) if small else 0.0
+    if pitch <= 0:
+        return []
+    keep = [(a, b) for a, b in bands if 0.5 * pitch <= b - a <= 1.45 * pitch]
+    # Keep the longest consecutive run of table bands.
+    runs: List[List[Tuple[int, int]]] = []
+    run: List[Tuple[int, int]] = []
+    for band in keep:
+        if run and band[0] - run[-1][1] > 4:
+            runs.append(run)
+            run = []
+        run.append(band)
+    if run:
+        runs.append(run)
+    runs.sort(key=len, reverse=True)
+    return runs[0] if runs else []
+
+
+def checkbox_mark_score(cell: np.ndarray) -> float:
+    """Largest stroke inside the printed checkbox, ignoring its border.
+
+    Works for X marks and checkmarks. Page-1 scans print a shadow outline
+    beside empty boxes; when that outline joins the box, the component spans
+    the cell, so the inner printed checkbox is located by projection, and
+    straight shadow lines inside the box are stripped before scoring.
+    """
+    if cell.size == 0 or cell.shape[0] < 8 or cell.shape[1] < 8:
+        return 0.0
+    binary = (cell < 150).astype(np.uint8)
+    count, _labels, stats, _cent = cv2.connectedComponentsWithStats(binary, 8)
+    best = -1
+    best_area = 0
+    for i in range(1, count):
+        w, h, area = int(stats[i, 2]), int(stats[i, 3]), int(stats[i, 4])
+        if w < 14 or h < 14:
+            continue
+        # The cell border (row rules joined to column rules) touches the crop edge.
+        touches = (int(stats[i, 0]) == 0 or int(stats[i, 1]) == 0
+                   or int(stats[i, 0]) + w >= cell.shape[1] or int(stats[i, 1]) + h >= cell.shape[0])
+        if touches and (w > 0.85 * cell.shape[1] or h > 0.85 * cell.shape[0]):
+            continue
+        if area > best_area:
+            best, best_area = i, area
+    if best < 0:
+        return 0.0
+    x, y, w, h = (int(stats[best, k]) for k in range(4))
+    touches_edge = x == 0 or y == 0 or x + w >= cell.shape[1] or y + h >= cell.shape[0]
+    if touches_edge and (w > 0.85 * cell.shape[1] or h > 0.85 * cell.shape[0]):
+        cols = binary.sum(axis=0)
+        rows = binary.sum(axis=1)
+        inner_c = [i for i, v in enumerate(cols.tolist()) if v >= 0.5 * h and 3 < i < cell.shape[1] - 4]
+        inner_r = [i for i, v in enumerate(rows.tolist()) if v >= 0.5 * w and 3 < i < cell.shape[0] - 4]
+        if len(inner_c) >= 2 and len(inner_r) >= 2:
+            x, y = inner_c[0], inner_r[0]
+            w, h = inner_c[-1] - x + 1, inner_r[-1] - y + 1
+    margin = max(3, int(round(min(w, h) * 0.22)))
+    inner = binary[y + margin:y + h - margin, x + margin:x + w - margin].copy()
+    if inner.size == 0:
+        return 0.0
+    ih, iw = inner.shape
+    for i, v in enumerate(inner.sum(axis=0).tolist()):
+        if v >= 0.8 * ih:
+            inner[:, max(0, i - 1):i + 2] = 0
+    for i, v in enumerate(inner.sum(axis=1).tolist()):
+        if v >= 0.8 * iw:
+            inner[max(0, i - 1):i + 2, :] = 0
+    n_inner, _lab, st, _c = cv2.connectedComponentsWithStats(inner, 8)
+    biggest = max([int(st[i, 4]) for i in range(1, n_inner)] or [0])
+    return biggest / float(inner.size)
+
+
+def classify_checkbox_marks(types: Sequence[float], amounts: Sequence[float]) -> ClassifiedMarks:
+    order = sorted(range(len(types)), key=lambda i: types[i], reverse=True)
+    tx_type: Optional[str] = None
+    reason = "unmarked"
+    partial = False
+    top_score = 0.0
+    if order and types[order[0]] >= CHECKBOX_MARK_MIN:
+        top, second = order[0], (order[1] if len(order) > 1 else None)
+        top_score = types[top]
+        second_score = types[second] if second is not None else 0.0
+        if second_score >= CHECKBOX_MARK_MIN and top_score - second_score < CHECKBOX_MARK_GAP:
+            # Sale plus Partial Sale both marked is still a sale.
+            pair = {top, second}
+            if pair == {1, CHECKBOX_PARTIAL_COLUMN}:
+                tx_type, reason, partial = "S", "ok", True
+            else:
+                reason = "ambiguous"
+        else:
+            tx_type = CHECKBOX_TYPE_COLUMNS[top][1]
+            reason = "ok"
+            partial = top == CHECKBOX_PARTIAL_COLUMN
+    a_order = sorted(range(len(amounts)), key=lambda i: amounts[i], reverse=True)
+    amount_min = amount_max = None
+    letter = None
+    a_reason = "unmarked"
+    a_score = 0.0
+    if a_order and amounts[a_order[0]] >= CHECKBOX_MARK_MIN:
+        top = a_order[0]
+        a_score = amounts[top]
+        second_score = amounts[a_order[1]] if len(a_order) > 1 else 0.0
+        if second_score >= CHECKBOX_MARK_MIN and a_score - second_score < CHECKBOX_MARK_GAP:
+            a_reason = "ambiguous"
+        else:
+            letter, amount_min, amount_max = CHECKBOX_AMOUNTS[top]
+            a_reason = "column_k" if letter == "K" else "ok"
+    return ClassifiedMarks(tx_type, partial, False, amount_min, amount_max, letter, reason, a_reason, top_score, a_score)
+
+
+def looks_like_ptr_title(asset: str) -> bool:
+    """OCR'd 'Periodic Transaction Report' page title, even badly garbled."""
+    letters = re.sub(r"[^a-z]", "", asset.lower())
+    if not letters or len(letters) > 60:
+        return False
+    words = re.findall(r"[a-z]+", asset.lower())
+    has_report = bool(re.search(r"r[e]?p[o0]?rt|rpt", letters)) or any(
+        _edit_distance_at_most_1(w, "report") for w in words
+    )
+    has_periodic = any(
+        w.startswith(("peri", "porl", "perl", "prlod", "perlod")) or _edit_distance_at_most_1(w, "periodic")
+        for w in words
+    ) or bool(re.search(r"p[eo]?r[il]?od", letters))
+    has_transaction = bool(re.search(r"tr[a-z]{0,3}s[a-z]?ti|trans", letters))
+    return has_report and (has_periodic or has_transaction) and len(letters) <= 45
+
+
+def looks_like_checkbox_label(asset: str) -> bool:
+    return re.sub(r"[^a-z]", "", asset.lower()) in {"yes", "no"}
+
+
+def repair_checkbox_years(
+    trade_date: Optional[str], notif_date: Optional[str]
+) -> Tuple[Optional[str], Optional[str]]:
+    """A year digit misread ('26' as '28' or '01') shows up against the other date.
+
+    When one date's year is more than a year from the other's, move it to the
+    other date's year only if that leaves trade <= notification within 45 days.
+    Otherwise drop the implausible date rather than emit a wrong year.
+    """
+    if not trade_date or not notif_date:
+        return trade_date, notif_date
+    from datetime import date
+
+    def parsed(iso: str) -> Optional[date]:
+        try:
+            return date(int(iso[:4]), int(iso[5:7]), int(iso[8:10]))
+        except ValueError:
+            return None
+
+    t, n = parsed(trade_date), parsed(notif_date)
+    if t is None or n is None:
+        return trade_date, notif_date
+    if 0 <= (n - t).days <= 45:
+        return trade_date, notif_date
+    if abs(t.year - n.year) <= 1:
+        return trade_date, notif_date
+    try:
+        moved_trade = t.replace(year=n.year)
+    except ValueError:
+        moved_trade = None
+    if moved_trade is not None and 0 <= (n - moved_trade).days <= 45:
+        return moved_trade.isoformat(), notif_date
+    try:
+        moved_notif = n.replace(year=t.year)
+    except ValueError:
+        moved_notif = None
+    if moved_notif is not None and 0 <= (moved_notif - t).days <= 45:
+        return trade_date, moved_notif.isoformat()
+    # Neither year can be reconciled: keep the date nearer the filing season is
+    # not knowable here, so drop both rather than publish a wrong year.
+    return None, None
+
+
+def read_checkbox_ptr_page(
+    gray: np.ndarray,
+    boxes: Sequence[OcrBox],
+    fit: ColumnFit,
+    page: int,
+    cell_ocr_fn=None,
+) -> List[GridRow]:
+    xs = fit.xs
+    bands = checkbox_ptr_row_bands(gray, xs)
+    rows: List[GridRow] = []
+    for top, bot in bands:
+        types = [checkbox_mark_score(gray[top + 1:bot, xs[c] + 1:xs[c + 1]]) for c, _ in CHECKBOX_TYPE_COLUMNS]
+        amounts = [
+            checkbox_mark_score(gray[top + 1:bot, xs[CHECKBOX_AMOUNT_START + k] + 1:xs[CHECKBOX_AMOUNT_START + k + 1]])
+            for k in range(len(CHECKBOX_AMOUNTS))
+        ]
+        marks = classify_checkbox_marks(types, amounts)
+        in_band = [box for box in boxes if top <= (box.y0 + box.y1) / 2 <= bot]
+        owner_text: Optional[str] = None
+        asset = ""
+        trade_date: Optional[str] = None
+        notif_date: Optional[str] = None
+        asset_conf = 0.5
+        if cell_ocr_fn is not None:
+            import cell_ocr
+
+            def crop(x0: int, x1: int, inset: int) -> np.ndarray:
+                left, right = cell_ocr.cell_span(gray, top, bot, x0, x1)
+                return gray[max(0, top + inset):max(0, bot - inset), max(0, left):min(gray.shape[1], right + 1)]
+
+            owner_text = cell_ocr.read_owner(crop(xs[0], xs[1], 2), _owner, cell_ocr_fn)
+            asset = cell_ocr.read_asset(crop(xs[1], xs[2], 1), cell_ocr_fn) or ""
+            _raw, trade_date = cell_ocr.read_date(crop(xs[6], xs[7], 2), _parse_date, cell_ocr_fn)
+            _raw, notif_date = cell_ocr.read_date(crop(xs[7], xs[8], 2), _parse_date, cell_ocr_fn)
+        if not asset:
+            asset, asset_conf = asset_text(in_band, [xs[0], xs[1], xs[2]] + list(xs[2:]))
+        if trade_date is None or notif_date is None:
+            for box in in_band:
+                iso = _parse_date(box.text)
+                if not iso:
+                    continue
+                cx = (box.x0 + box.x1) / 2
+                if trade_date is None and xs[6] - 8 <= cx < xs[7]:
+                    trade_date = iso
+                elif notif_date is None and xs[7] <= cx <= xs[8] + 8:
+                    notif_date = iso
+        owners = [owner_text] if owner_text else [
+            o for o in (_owner(box.text) for box in in_band if box.x1 <= xs[1] + 12) if o
+        ]
+        marked = marks.type_reason != "unmarked" or marks.amount_reason != "unmarked"
+        if not marked:
+            continue
+        if looks_like_ptr_title(asset) or looks_like_checkbox_label(asset):
+            continue
+        if _official_grid_chrome(asset, trade_date) or _checkbox_sample(asset, trade_date, notif_date):
+            continue
+        trade_date, notif_date = repair_checkbox_years(trade_date, notif_date)
+        notes = [f"grid page {page}"]
+        if marks.partial:
+            notes.append("partial transaction box marked")
+        if marks.type_reason == "unmarked":
+            notes.append("transaction type was not marked")
+        if marks.type_reason == "ambiguous":
+            notes.append("transaction type marks were ambiguous")
+        if marks.amount_reason == "unmarked":
+            notes.append("no amount box marked")
+        if marks.amount_reason == "ambiguous":
+            notes.append("amount marks were ambiguous")
+        if marks.amount_reason == "column_k":
+            notes.append("amount column K marked")
+        warnings = ["grid_type_unmarked"] if marks.type_reason != "ok" or marks.tx_type is None else []
+        ticker, asset_name = split_bare_ticker(asset, 1)
+        cleaned = clean_grid_asset_name(asset_name)
+        rows.append(GridRow(
+            asset_name=cleaned or asset_name or f"(unreadable asset p{page})",
+            owner=OWNER_CODE.get(owners[0], owners[0]) if owners and owners[0] else None,
+            tx_type=marks.tx_type or "",
+            tx_date=trade_date,
+            notif_date=notif_date,
+            amount_min=marks.amount_min,
+            amount_max=marks.amount_max,
+            confidence=row_confidence(marks, asset_conf, trade_date is not None, asset),
+            raw_text=f"{asset or '(unreadable)'} | type {marks.tx_type or 'unmarked'} | amt {marks.amount_letter or 'blank'}",
+            note="; ".join(notes),
+            warnings=warnings,
+            cap_gains=False,
+            is_option=asset.upper().startswith(("PUT/", "CALL/")),
+            ticker=ticker,
+        ))
+    return rows
+
+
+def _checkbox_sample(asset: str, trade_date: Optional[str], notif_date: Optional[str]) -> bool:
+    letters = re.sub(r"[^a-z]", "", asset.lower())
+    letters = re.sub(r"^(?:sp|jt|dc|wt)", "", letters)
+    if re.search(r"(?:mega|meg|mfg)co[a-z]?p", letters) and ("exam" in letters or "common" in letters or len(letters) <= 16):
+        return True
+    return trade_date in _CHECKBOX_SAMPLE_DATES or notif_date in _CHECKBOX_SAMPLE_DATES
+
+
+_CHECKBOX_SAMPLE_DATES = {"2012-08-14", "2020-02-05", "2020-05-02", "2024-02-05", "2024-03-07"}
+
 def _plan_columns(gray: np.ndarray) -> Optional[ColumnFit]:
     height = gray.shape[0]
     detected = detect_vertical_lines(gray, int(height * 0.28), int(height * 0.92))
     official = fit_official_ptr_lines(detected)
     if official is not None:
         return official
+    checkbox = fit_checkbox_ptr_lines(long_vertical_rules(gray))
+    if checkbox is not None:
+        return checkbox
     fit = fit_column_lines(detected)
     if fit is not None and fit.inliers >= GRID_MIN_INLIERS:
         return fit
@@ -1001,6 +1382,8 @@ def read_grid_page(
         gray = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY)
     height = gray.shape[0]
     fit = _plan_columns(gray)
+    if fit is not None and fit.kind == "checkbox":
+        return read_checkbox_ptr_page(gray, boxes, fit, page, cell_ocr_fn)
     if fit is None or len(fit.xs) < 21:
         return None
     template = x_template_for_fit(fit.scale * OFFICIAL_MARK_SCALE if fit.kind == "official" else fit.scale)
