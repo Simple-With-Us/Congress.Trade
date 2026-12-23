@@ -483,9 +483,11 @@ export async function normalize(
     || parsed.some((p) =>
       looksLikeOgePart7ExplicitNone(p.assetName) || looksLikeOgePart7ExplicitNone(p.rawText)
     );
-  const sawNothingToReport = sawOgePart7ExplicitNone || parsed.some((p) =>
-    looksLikeNothingToReport(p.assetName) || looksLikeNothingToReport(p.rawText)
-  );
+  const sawNothingToReport = sawOgePart7ExplicitNone
+    || looksLikeNothingToReport(sourceText)
+    || parsed.some((p) =>
+      looksLikeNothingToReport(p.assetName) || looksLikeNothingToReport(p.rawText)
+    );
 
   const houseMember = await loadHouseMemberContext(env, filing, sourceText);
   const allFlagged: FlaggedTx[] = await recomputeTransactions(env, filing, usableParsed, source, houseMember);

@@ -17,6 +17,8 @@ export type IngestionDecisionAction =
   | 'provider_substituted'
   /** Autopilot auto-resolved a doc_class='empty' review item (no transactions). */
   | 'auto_resolved_empty'
+  /** Admin verified an explicit-none ("Nothing to report") filing with no transactions. */
+  | 'verified_empty'
   /** Autopilot quarantined a doc_class='corrupt' review item (cascade suppressed). */
   | 'doc_quarantined'
   /**
