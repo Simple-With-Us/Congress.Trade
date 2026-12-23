@@ -3614,8 +3614,13 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
     }
 
     const decision = body.decision;
-    if (decision !== 'confirm' && decision !== 'reject' && decision !== 'manual') {
-      return c.json({ error: "decision must be 'confirm', 'reject', or 'manual'" }, 400);
+    if (
+      decision !== 'confirm'
+      && decision !== 'reject'
+      && decision !== 'manual'
+      && decision !== 'verified_empty'
+    ) {
+      return c.json({ error: "decision must be 'confirm', 'reject', 'manual', or 'verified_empty'" }, 400);
     }
 
     let review: ReviewRow | null;
@@ -3699,6 +3704,77 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
         console.error('review reject: audit receipt failed', docId, (err as Error).message);
       }
       return c.json({ docId, decision: 'reject', resolved: true });
+    }
+
+    if (decision === 'verified_empty') {
+      const resolutionReason = typeof body.resolutionReason === 'string'
+        ? body.resolutionReason.trim()
+        : '';
+      if (resolutionReason.length < 5) {
+        return c.json(
+          { error: 'verified_empty requires a non-empty resolutionReason quoting the explicit-none wording (min 5 chars)' },
+          400,
+        );
+      }
+      const nowIso = new Date().toISOString();
+      const emptyResults = await batch(c.env.DB, [
+        [
+          `UPDATE transactions
+              SET deprecated_at = ?, deprecated_reason = ?
+            WHERE doc_id = ? AND source IN (${PIPELINE_TX_SOURCES_SQL})
+              AND deprecated_at IS NULL
+              AND EXISTS (SELECT 1 FROM review_queue
+                WHERE doc_id = ? AND resolved = 0 AND review_revision = ?)`,
+          [nowIso, resolutionReason, docId, docId, reviewRevision],
+        ],
+        [
+          `UPDATE review_queue
+              SET resolved = 1,
+                  reason = ?,
+                  agreement_claim_token = NULL,
+                  agreement_claimed_at = NULL,
+                  agreement_next_attempt_at = NULL,
+                  agreement_suppressed_at = ?,
+                  agreement_suppression_reason = ?,
+                  resolution_kind = 'verified_empty',
+                  resolution_reason = ?,
+                  resolved_at = ?,
+                  review_revision = review_revision + 1
+            WHERE doc_id = ? AND resolved = 0 AND review_revision = ?`,
+          [resolutionReason, nowIso, resolutionReason, resolutionReason, nowIso, docId, reviewRevision],
+        ],
+        [
+          `UPDATE filings
+              SET ingest_status = 'verified_empty', error = NULL
+            WHERE doc_id = ?
+              AND NOT EXISTS (SELECT 1 FROM transactions WHERE doc_id = ? AND deprecated_at IS NULL)
+              AND EXISTS (
+                SELECT 1 FROM review_queue
+                 WHERE doc_id = ? AND resolved = 1 AND resolution_kind = 'verified_empty'
+              )`,
+          [docId, docId, docId],
+        ],
+      ]);
+      if ((emptyResults[1]?.meta?.changes ?? 0) === 0) {
+        return c.json({ error: 'review item changed; reload it before deciding' }, 409);
+      }
+      try {
+        await recordIngestionDecision(c.env.DB, {
+          docId,
+          action: 'verified_empty',
+          source: 'admin',
+          actor: adminActor(c),
+          reason: resolutionReason,
+          payload: {
+            reviewCreatedAt: review.created_at,
+            priorReason: review.reason ?? null,
+          },
+          createdAt: nowIso,
+        });
+      } catch (err) {
+        console.error('review verified_empty: audit receipt failed', docId, (err as Error).message);
+      }
+      return c.json({ docId, decision: 'verified_empty', resolved: true, resolutionReason });
     }
 
     // confirm/manual: insert the (corrected or hand-entered) transactions.

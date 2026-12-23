@@ -183,7 +183,8 @@ export function terminalStatusForResolvedReview(
     case 'agreement_published':
       return { status: 'persisted', basis: `ingestion_decisions.action=${evidence.decisionAction}` };
     case 'auto_resolved_empty':
-      return { status: 'verified_empty', basis: 'ingestion_decisions.action=auto_resolved_empty' };
+    case 'verified_empty':
+      return { status: 'verified_empty', basis: `ingestion_decisions.action=${evidence.decisionAction}` };
     case 'rejected':
     case 'extract_empty_failure':
     case 'doc_quarantined':
