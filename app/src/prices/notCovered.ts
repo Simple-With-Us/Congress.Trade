@@ -43,7 +43,7 @@ import {
 } from './peerInstrumentCoverage.ts';
 
 /** A pending ticker with no price_checked_at progress for this long is ST-unpriceable (rule b). */
-export const ST_NOT_COVERED_STUCK_HOURS = 72;
+export const ST_NOT_COVERED_STUCK_HOURS = 120;
 /** Sweep safety cap: more qualifiers than this is an outage, not a coverage gap — mark none. */
 export const ST_NOT_COVERED_MAX_BATCH = 50;
 /** Re-check probe window (days) for stage-4 tickers. */

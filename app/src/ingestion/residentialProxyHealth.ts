@@ -621,9 +621,15 @@ export async function refreshSenateEfdProxyProbe(
   if (edgeBackoff && isSenateEdgeBackoffActive(edgeBackoff, now)) return;
   const lastMs = lastDialedAt ? Date.parse(lastDialedAt) : NaN;
   if (Number.isFinite(lastMs) && now.getTime() - lastMs < SENATE_EFD_PROXY_PROBE_INTERVAL_MS) {
-    // Throttled.  If the stored record is a relay-down one, the relay is back
-    // but eFD state is unknown until the next allowed dial, so leave it as is
-    // (pipelineHealth reads that record as the canary state until the next scheduled dial).
+    // Throttled.  If the stored record is only a synthetic relay-down record
+    // written while the proxy was unreachable, clear it back to ok now that
+    // the relay is healthy again (without dialing eFD inside the 12h window).
+    if (last?.state === 'degraded' && last?.dialed === false) {
+      await persistSenateEfdProbe(env, {
+        ok: true, state: 'ok', status: null, checkedAt, egress: 'proxy', dialed: false, lastDialedAt,
+        step: null, error: null,
+      });
+    }
     return;
   }
   const rec = await probeSenateEfdThroughProxy(

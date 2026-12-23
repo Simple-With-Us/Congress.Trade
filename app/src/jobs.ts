@@ -577,14 +577,6 @@ export async function maybeRunPeerPriceCatchUp(
   } catch (err) {
     console.warn('catch-up disclosure sweep failed:', (err as Error).message);
   }
-  try {
-    const stuck = await markStuckPeerPriceTickersNotCovered(env, now);
-    if (stuck.marked > 0) {
-      console.log(`catch-up stuck sweep marked ${stuck.marked} ticker(s) not covered`);
-    }
-  } catch (err) {
-    console.warn('catch-up stuck sweep failed:', (err as Error).message);
-  }
   if (await dailyBudgetExceeded(env, 'price catch-up')) return 'budget';
 
   const claimed: PeerPriceCatchUpState = {
@@ -659,6 +651,20 @@ export async function maybeRunPeerPriceCatchUp(
     status !== 'error' && refresh !== null && !refresh.aborted &&
     (refresh.tickersPriced ?? 0) === 0 && refresh.errors.length > 0 &&
     refresh.errors.every(isProviderLevelPriceError);
+
+  // Only sweep stuck tickers after a catch-up refresh that actually reached
+  // the end of the pending set without aborting or failing at the provider
+  // level (matches runMarketDataLane's invariant).
+  if (status !== 'error' && !providerNeverEngaged && reachedEndOfPending) {
+    try {
+      const stuck = await markStuckPeerPriceTickersNotCovered(env, now);
+      if (stuck.marked > 0) {
+        console.log(`catch-up stuck sweep marked ${stuck.marked} ticker(s) not covered`);
+      }
+    } catch (err) {
+      console.warn('catch-up stuck sweep failed:', (err as Error).message);
+    }
+  }
 
   // Same clock as the before-count, so both count the same pending set even
   // when the run crosses the midnight-ET rollover.

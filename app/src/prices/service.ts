@@ -142,7 +142,7 @@ export const NOT_COVERED_CAUSE_REPEAT_EMPTY = 'no EOD history after repeat re-ch
 /** Repeat stale-listing result on a ticker already at stage 3 (rule a). */
 export const NOT_COVERED_CAUSE_REPEAT_STALLED = 'stale listing after repeat re-check';
 /** Pending with no price_checked_at progress for 72h while the corpus is fresh (rule b). */
-export const NOT_COVERED_CAUSE_STUCK_PENDING = 'no price_checked_at progress for 72h while pending';
+export const NOT_COVERED_CAUSE_STUCK_PENDING = 'no price_checked_at progress for 120h while pending';
 
 /** Last-outcome marker for a non-fatal per-ticker ST fetch error (not a stage). */
 export const ST_FETCH_ERROR_REASON_PREFIX = 'st_fetch_error: ';
