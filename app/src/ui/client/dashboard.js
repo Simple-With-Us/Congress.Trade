@@ -2379,6 +2379,13 @@ function restoreFiltersFromUrl() {
         }
       });
     }
+    var dch = sp.get('dch');
+    if (dch && el('peopleChamber')) {
+      var chSel = el('peopleChamber');
+      for (var ci = 0; ci < chSel.options.length; ci++) {
+        if (chSel.options[ci].value === dch) { chSel.value = dch; break; }
+      }
+    }
     var dmode = sp.get('dmode') || sp.get('mode');
     if (dmode === 'assets' || dmode === 'people') {
       if (typeof setDirectoryMode === 'function') setDirectoryMode(dmode);
@@ -2387,6 +2394,25 @@ function restoreFiltersFromUrl() {
     if (dq && el('peopleQ')) {
       el('peopleQ').value = dq;
       if (typeof filterDirectory === 'function') filterDirectory();
+    }
+    var dsort = sp.get('dsort');
+    if (dsort) {
+      var dparts = String(dsort).split(':');
+      var dkey = dparts[0];
+      var ddir = dparts[1] === '1' ? 1 : (dparts[1] === '-1' ? -1 : 0);
+      var validSortKeys = DIRECTORY_MODE === 'assets'
+        ? ['name', 'type', 'trades', 'members']
+        : ['name', 'chamber', 'party', 'state', 'trades'];
+      if (ddir && validSortKeys.indexOf(dkey) >= 0) {
+        var sortTarget = DIRECTORY_MODE === 'assets' ? ASSETS_SORT : PEOPLE_SORT;
+        sortTarget.key = dkey;
+        sortTarget.dir = ddir;
+        if (DIRECTORY_MODE === 'assets') {
+          if (typeof filterAssetsDirectory === 'function') filterAssetsDirectory();
+        } else if (typeof filterPeopleDirectory === 'function') {
+          filterPeopleDirectory();
+        }
+      }
     }
   } catch (e) {}
 }
@@ -7440,6 +7466,7 @@ function sortPeopleDirectory(key) {
     PEOPLE_SORT.key = key;
     PEOPLE_SORT.dir = key === 'trades' ? -1 : 1;
   }
+  syncDirectoryUrl();
   if (PEOPLE_CACHE && PEOPLE_CACHE.members) renderPeopleDirectory(PEOPLE_CACHE.members);
   else loadPeopleDirectory();
 }
@@ -7569,6 +7596,7 @@ function dirPartyLetter(p) {
   return s ? s.charAt(0).toUpperCase() : '';
 }
 function filterPeopleDirectory() {
+  syncDirectoryUrl();
   if (!PEOPLE_CACHE || !PEOPLE_CACHE.members) {
     loadPeopleDirectory();
     return;
@@ -7590,6 +7618,14 @@ function syncDirectoryUrl() {
     else u.searchParams.delete('dmode');
     if (q) u.searchParams.set('dq', q);
     else u.searchParams.delete('dq');
+    var chEl = el('peopleChamber');
+    var ch = chEl ? String(chEl.value || '') : '';
+    if (ch) u.searchParams.set('dch', ch);
+    else u.searchParams.delete('dch');
+    var activeSort = DIRECTORY_MODE === 'assets' ? ASSETS_SORT : PEOPLE_SORT;
+    var sortIsDefault = activeSort.key === 'trades' && activeSort.dir === -1;
+    if (!sortIsDefault) u.searchParams.set('dsort', activeSort.key + ':' + activeSort.dir);
+    else u.searchParams.delete('dsort');
     window.history.replaceState({}, '', u.pathname + u.search + u.hash);
   } catch (e) {}
 }
@@ -7681,6 +7717,7 @@ function sortAssetsDirectory(key) {
     ASSETS_SORT.key = key;
     ASSETS_SORT.dir = (key === 'trades' || key === 'members') ? -1 : 1;
   }
+  syncDirectoryUrl();
   if (ASSETS_CACHE && ASSETS_CACHE.assets) renderAssetsDirectory(ASSETS_CACHE.assets);
   else loadAssetsDirectory();
 }
@@ -10339,6 +10376,10 @@ function showView(name, scrollId) {
 }
 document.querySelectorAll('nav.tabs a').forEach(function (b) {
   b.onclick = function (e) {
+    // CT-1619: a modified click (Ctrl/Cmd/Shift/Alt) or a middle click is the
+    // user asking the browser for a new tab or window.  Let the real href do
+    // that; only a plain primary click is intercepted for the SPA switch.
+    if (e && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button === 1 || e.button === 2)) return;
     // Tabs are real <a href="/?view=..."> now (SEOSOCIAL-02) so crawlers and
     // ctrl/cmd-click "open in new tab" work; preventDefault keeps the SPA
     // click-to-switch behaviour instead of a full navigation.

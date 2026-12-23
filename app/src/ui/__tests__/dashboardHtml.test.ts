@@ -7219,6 +7219,18 @@ describe('web frontend bug fixes, accessibility enhancements, and mobile polish'
     expect(DASHBOARD_SOURCE).toContain('syncDirectoryUrl()');
     expect(DASHBOARD_SOURCE).toContain("u.searchParams.set('dmode', DIRECTORY_MODE)");
   });
+
+  it('persists Directory branch and sort in the URL and restores them (CT-1615)', () => {
+    expect(DASHBOARD_SOURCE).toContain("u.searchParams.set('dch', ch)");
+    expect(DASHBOARD_SOURCE).toContain("u.searchParams.set('dsort', activeSort.key + ':' + activeSort.dir)");
+    expect(DASHBOARD_SOURCE).toContain("var dch = sp.get('dch');");
+    expect(DASHBOARD_SOURCE).toContain("var dsort = sp.get('dsort');");
+  });
+
+  it('lets modified and middle clicks follow the real tab and brand hrefs (CT-1619)', () => {
+    expect(DASHBOARD_SOURCE).toContain('e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button === 1 || e.button === 2');
+    expect(DASHBOARD_SOURCE).toContain('if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button===1||event.button===2)return;');
+  });
 });
 
 // ---- owner 2026-09-08: header/filter chrome on the content column + Trends
