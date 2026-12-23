@@ -257,7 +257,7 @@ and `docs/rollouts/2026-09-09-retire-mac-scout-folder.md`):
 
 - Configure `RESIDENTIAL_PROXY_URL` (or `RESIDENTIAL_PROXY_HOST`/`PORT`/`USERNAME`/`PASSWORD`)
   to the always-on physical-device proxy — **not** the retired Mac Tailscale
-  listener at `100.113.106.39:3128`.
+  listener at the Mac's old private-network address on port 3128.
 - `SENATE_RELAY_URL` is **optional**.  If set, consumers still prefer it for
   `/fetch-ptr` and `/fetch-doc`; if the origin is gone, **unset** it in Infisical
   so search/docs use residential proxy / box egress instead of probing a dead
