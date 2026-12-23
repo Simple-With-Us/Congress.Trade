@@ -7,6 +7,7 @@ import {
   matchKnownIssuer,
   normalizeEmbeddedOcrDates,
   normalizeOcrAssetName,
+  ocrTriggers,
   validateTxDate,
 } from '../ocrSanity.ts';
 import { scoreFields } from '../normalizer.ts';
@@ -415,5 +416,18 @@ describe('scoreFields OCR integration', () => {
     expect(skewed.flags).not.toContain('bad_tx_date');
     expect(skewed.flags).not.toContain('tx_date_too_old');
     expect(skewed.flags).not.toContain('future_tx_date');
+  });
+});
+
+describe('SEDOL security code exemption in ocrTriggers', () => {
+  it('accepts valid 7-character SEDOL codes like AAlberts (B1WSP14)', () => {
+    expect(ocrTriggers('AAlberts (B1WSP14)')).toEqual([]);
+    const res = normalizeOcrAssetName('AAlberts (B1WSP14)');
+    expect(res.nameHolds).toHaveLength(0);
+  });
+
+  it('still rejects invalid SEDOL check digits and OCR digit garble', () => {
+    expect(ocrTriggers('AAlberts (B1WSP15)')).toContain("mid-word digit in 'B1WSP15'");
+    expect(ocrTriggers('Nvid1a Corp')).toContain("mid-word digit in 'Nvid1a'");
   });
 });
