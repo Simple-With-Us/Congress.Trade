@@ -282,6 +282,23 @@ describe('refreshSenateEfdProxyProbe', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('clears a synthetic residential-proxy-down record to ok when the relay recovers during the 12h throttle', async () => {
+    const { env } = memEnv();
+    const calls: string[] = [];
+    const fetchImpl = efdFetch(() => new Response('', { status: 302 }), calls);
+    const at = (min: number) => new Date(now.getTime() + min * 60_000);
+    await refreshSenateEfdProxyProbe(env, at(0), { proxyUrl: PROXY, proxyReachable: true }, fetchImpl);
+    expect(calls).toHaveLength(2);
+    expect(await readSenateEfdProbe(env)).toMatchObject({ state: 'ok', dialed: true });
+
+    await refreshSenateEfdProxyProbe(env, at(30), { proxyUrl: PROXY, proxyReachable: false }, fetchImpl);
+    expect(await readSenateEfdProbe(env)).toMatchObject({ state: 'degraded', error: 'residential proxy down', dialed: false });
+
+    await refreshSenateEfdProxyProbe(env, at(37), { proxyUrl: PROXY, proxyReachable: true }, fetchImpl);
+    expect(calls).toHaveLength(2); // did not re-dial eFD inside 12h window
+    expect(await readSenateEfdProbe(env)).toMatchObject({ state: 'ok', error: null, dialed: false, lastDialedAt: at(0).toISOString() });
+  });
+
   it('a relay-down tick never downgrades a stored Akamai block', async () => {
     const { env } = memEnv();
     const fetchImpl = efdFetch(() => new Response(AKAMAI_403, { status: 403 }));

@@ -55,7 +55,7 @@ import { checkReadiness } from '../shared/readiness.ts';
 import { checkPipelineHealth } from '../shared/pipelineHealth.ts';
 import { HOUSE_ASSET_TYPE_NAMES } from '../shared/assetTypes.ts';
 import { setFilingFiler } from './setFilingFiler.ts';
-import { listPeerPriceState, PriceStateQuerySchema, resetTerminalPeerPrices, ResetTerminalBodySchema } from './peerPriceState.ts';
+import { listPeerPriceState, PriceStateQuerySchema, resetNotCoveredPeerPrices, resetTerminalPeerPrices, ResetTerminalBodySchema } from './peerPriceState.ts';
 import { listIngestionDecisions, recordIngestionDecision } from '../shared/ingestionDecisions.ts';
 import { activeWindow, effectiveInterval, getConfig, setConfig } from '../shared/config.ts';
 import { uuid } from '../shared/ids.ts';
@@ -11519,6 +11519,18 @@ async function recordScanReaderResult(
     const parsed = ResetTerminalBodySchema.safeParse(body);
     if (!parsed.success) return c.json({ error: 'body must be {"tickers": string[1..500]}' }, 400);
     return c.json(await resetTerminalPeerPrices(c.env, parsed.data.tickers));
+  });
+
+  r.post('/securities/reset-not-covered', async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'invalid JSON body' }, 400);
+    }
+    const parsed = ResetTerminalBodySchema.safeParse(body);
+    if (!parsed.success) return c.json({ error: 'body must be {"tickers": string[1..500]}' }, 400);
+    return c.json(await resetNotCoveredPeerPrices(c.env, parsed.data.tickers));
   });
 
   r.post('/securities/:ticker/price-unavailable', async (c) => {
