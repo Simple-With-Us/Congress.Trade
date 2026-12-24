@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   maybeRunDeterministicReviewDrain,
-  rowLimitHoldExceedsPublishCap,
+  rowLimitHoldCannotPublish,
+  rowLimitRecheckDue,
   storedReviewPayloadIsIncomplete,
   sweepRejectedScannedForLocalVision,
 } from '../deterministicDrain.ts';
@@ -131,6 +132,8 @@ describe('storedReviewPayloadIsIncomplete', () => {
 });
 
 describe('maybeRunDeterministicReviewDrain', () => {
+  const OUTSIDE_RECHECK = new Date('2026-12-24T18:30:00Z');
+  const INSIDE_RECHECK = new Date('2026-12-24T18:02:00Z');
   beforeEach(() => {
     mocks.extractAndNormalize.mockReset();
     mocks.extractParsed.mockReset();
@@ -204,7 +207,7 @@ describe('maybeRunDeterministicReviewDrain', () => {
     const { env } = makeEnv([
       { doc_id: 'H-2024-20025111', raw_object_key: 'raw/h.pdf', doc_kind: 'scanned_pdf', extractor: 'textPdf' },
     ]);
-    const r = await maybeRunDeterministicReviewDrain(env, { limit: 5 });
+    const r = await maybeRunDeterministicReviewDrain(env, { limit: 5, now: OUTSIDE_RECHECK });
     expect(mocks.extractAndNormalize).not.toHaveBeenCalled();
     expect(mocks.extractParsed).not.toHaveBeenCalled();
     expect(mocks.normalize).not.toHaveBeenCalled();
@@ -229,13 +232,42 @@ describe('maybeRunDeterministicReviewDrain', () => {
       reason: 'extraction_row_limit_exceeded_needs_reprocess:0.43',
       payload,
     }]);
-    const r = await maybeRunDeterministicReviewDrain(env, { limit: 5 });
+    const r = await maybeRunDeterministicReviewDrain(env, { limit: 5, now: OUTSIDE_RECHECK });
     expect(mocks.extractAndNormalize).not.toHaveBeenCalled();
     expect(mocks.extractParsed).not.toHaveBeenCalled();
     expect(mocks.normalize).not.toHaveBeenCalled();
     expect(r.scanned).toBe(1);
     expect(r.skipped).toBe(1);
     expect(r.published).toBe(0);
+  });
+
+  it('skips a likely_garbage row-limit hold under the cap outside the hourly recheck window', async () => {
+    const { env } = makeEnv([{
+      doc_id: 'H-garbage',
+      raw_object_key: 'raw/g.pdf',
+      doc_kind: 'text_pdf',
+      extractor: 'textPdf',
+      reason: 'extraction_row_limit_exceeded_likely_garbage:0.90',
+      payload: JSON.stringify({ truncated: false, transactionCount: 450, transactions: [] }),
+    }]);
+    const r = await maybeRunDeterministicReviewDrain(env, { limit: 5, now: OUTSIDE_RECHECK });
+    expect(mocks.extractAndNormalize).not.toHaveBeenCalled();
+    expect(r.skipped).toBe(1);
+  });
+
+  it('re-extracts an over-cap row-limit hold once per hour so later fixes or a cap raise still recover it', async () => {
+    const { env } = makeEnv([{
+      doc_id: 'H-2026-20035402',
+      raw_object_key: 'raw/H-2026-20035402',
+      doc_kind: 'text_pdf',
+      extractor: 'textPdf',
+      reason: 'extraction_row_limit_exceeded_needs_reprocess:0.43',
+      payload: JSON.stringify({ truncated: true, transactionCount: 3013, transactions: [] }),
+    }]);
+    mocks.extractAndNormalize.mockResolvedValue(undefined);
+    const r = await maybeRunDeterministicReviewDrain(env, { limit: 5, now: INSIDE_RECHECK });
+    expect(mocks.extractAndNormalize).toHaveBeenCalledWith(env, 'H-2026-20035402');
+    expect(r.skipped).toBe(0);
   });
 
   it('does not publish a truncated stored review payload; re-extracts instead', async () => {
@@ -346,15 +378,25 @@ describe('sweepRejectedScannedForLocalVision', () => {
   });
 });
 
-describe('rowLimitHoldExceedsPublishCap', () => {
-  it('holds only row-limit reasons whose full count exceeds the cap', () => {
+describe('rowLimitHoldCannotPublish', () => {
+  it('holds row-limit reasons that cannot publish as extracted', () => {
     const over = JSON.stringify({ transactionCount: 3013, truncated: true });
-    expect(rowLimitHoldExceedsPublishCap('extraction_row_limit_exceeded_needs_reprocess:0.43', over, 2000)).toBe(true);
+    expect(rowLimitHoldCannotPublish('extraction_row_limit_exceeded_needs_reprocess:0.43', over, 2000)).toBe(true);
     // Once the cap is above the count, the hold drains again.
-    expect(rowLimitHoldExceedsPublishCap('extraction_row_limit_exceeded_needs_reprocess:0.43', over, 5000)).toBe(false);
-    expect(rowLimitHoldExceedsPublishCap('extraction_row_limit_exceeded_needs_reprocess:0.00', JSON.stringify({ transactionCount: 219 }), 2000)).toBe(false);
-    expect(rowLimitHoldExceedsPublishCap('low_confidence', over, 2000)).toBe(false);
-    expect(rowLimitHoldExceedsPublishCap('extraction_row_limit_exceeded', 'not json', 2000)).toBe(false);
-    expect(rowLimitHoldExceedsPublishCap('extraction_row_limit_exceeded', null, 2000)).toBe(false);
+    expect(rowLimitHoldCannotPublish('extraction_row_limit_exceeded_needs_reprocess:0.43', over, 5000)).toBe(false);
+    expect(rowLimitHoldCannotPublish('extraction_row_limit_exceeded_likely_garbage:0.90', JSON.stringify({ transactionCount: 450 }), 2000)).toBe(true);
+    expect(rowLimitHoldCannotPublish('extraction_row_limit_exceeded_needs_reprocess:0.00', JSON.stringify({ transactionCount: 219 }), 2000)).toBe(false);
+    expect(rowLimitHoldCannotPublish('low_confidence', over, 2000)).toBe(false);
+    expect(rowLimitHoldCannotPublish('extraction_row_limit_exceeded', 'not json', 2000)).toBe(false);
+    expect(rowLimitHoldCannotPublish('extraction_row_limit_exceeded', JSON.stringify([3013]), 2000)).toBe(false);
+    expect(rowLimitHoldCannotPublish('extraction_row_limit_exceeded', JSON.stringify({ transactionCount: '3013' }), 2000)).toBe(false);
+    expect(rowLimitHoldCannotPublish('extraction_row_limit_exceeded', null, 2000)).toBe(false);
+  });
+
+  it('rechecks skipped holds only in the first minutes of each UTC hour', () => {
+    expect(rowLimitRecheckDue(new Date('2026-12-24T18:00:00Z'))).toBe(true);
+    expect(rowLimitRecheckDue(new Date('2026-12-24T18:04:59Z'))).toBe(true);
+    expect(rowLimitRecheckDue(new Date('2026-12-24T18:05:00Z'))).toBe(false);
+    expect(rowLimitRecheckDue(new Date('2026-12-24T18:59:00Z'))).toBe(false);
   });
 });

@@ -7,6 +7,7 @@
  * OpenRouter, so a quota halt cannot strand free publish paths.
  */
 
+import { z } from 'zod';
 import type { Env, Filing, ParsedTx } from '../shared/types.ts';
 import { all, get, run } from '../shared/db.ts';
 import { extractAndNormalize, extractParsed } from './orchestrator.ts';
@@ -79,29 +80,58 @@ function payloadToParsedTx(row: Record<string, unknown>): ParsedTx {
   };
 }
 
+/** Payload fields the row-limit skip reads, validated at the stored-JSON boundary. */
+const rowLimitPayloadSchema = z.object({
+  transactionCount: z.number().optional(),
+}).passthrough();
+
+/** Minutes past each UTC hour during which an otherwise skipped row-limit hold is re-extracted once. */
+export const ROW_LIMIT_RECHECK_WINDOW_MINUTES = 5;
+
 /**
- * A row-limit review hold whose full extract is still larger than the per-filing
- * publish cap cannot change on re-extraction: the same parser returns the same
- * rows and normalize() routes them straight back to review.  Re-running it every
- * minute only rewrites the stored payload and bumps review_revision, which also
- * makes an admin manual publish race the drain (observed 2026-12-24:
- * H-2026-20035402, 3,013 rows against the 2,000-row cap, revision climbing
- * ~1-2/min since 2026-12-23).  Holds at or under the cap (for example a filing
- * parked by an older, lower cap) still re-extract so they can publish.
+ * A row-limit review hold that cannot publish as extracted cannot change on
+ * re-extraction while the parser, normalizer and cap stay the same: the same
+ * parser returns the same rows and normalize() routes them straight back to
+ * review.  Two classes cannot publish:
+ * - `..._needs_reprocess` whose full `transactionCount` is still above
+ *   MAX_PUBLISH_TRANSACTIONS_PER_FILING (observed 2026-12-24: H-2026-20035402,
+ *   3,013 rows against the 2,000-row cap);
+ * - `..._likely_garbage`, which largeAndGarbage parks even under the cap.
+ * Re-running either every minute only rewrites the stored payload and bumps
+ * review_revision ~1-2/min, which also makes an admin manual publish race the
+ * drain.  Holds at or under the cap that are not garbage (for example a filing
+ * parked by an older, lower cap) still re-extract every pass so they publish.
  */
-export function rowLimitHoldExceedsPublishCap(
+export function rowLimitHoldCannotPublish(
   reason: string | null | undefined,
   payload: string | null | undefined,
   cap: number = MAX_PUBLISH_TRANSACTIONS_PER_FILING,
 ): boolean {
-  if (!(reason ?? '').toLowerCase().includes('extraction_row_limit')) return false;
+  const r = (reason ?? '').toLowerCase();
+  if (!r.includes('extraction_row_limit')) return false;
+  if (r.includes('likely_garbage')) return true;
   if (!payload) return false;
+  let decoded: unknown;
   try {
-    const parsed = JSON.parse(payload) as { transactionCount?: unknown };
-    return typeof parsed?.transactionCount === 'number' && parsed.transactionCount > cap;
+    decoded = JSON.parse(payload);
   } catch {
     return false;
   }
+  const parsed = rowLimitPayloadSchema.safeParse(decoded);
+  if (!parsed.success) return false;
+  const count = parsed.data.transactionCount;
+  return typeof count === 'number' && count > cap;
+}
+
+/**
+ * The skip is bounded, not permanent: for the first
+ * ROW_LIMIT_RECHECK_WINDOW_MINUTES of every UTC hour the hold is re-extracted
+ * once, so a later parser/normalizer fix or a cap raise that brings the filing
+ * within the publish rules is picked up automatically (within about an hour)
+ * instead of stranding it until a manual reprocess.
+ */
+export function rowLimitRecheckDue(now: Date = new Date()): boolean {
+  return now.getUTCMinutes() < ROW_LIMIT_RECHECK_WINDOW_MINUTES;
 }
 
 /**
@@ -188,7 +218,7 @@ async function tryPublishStoredPayload(
  */
 export async function maybeRunDeterministicReviewDrain(
   env: Env,
-  opts: { limit?: number; signal?: AbortSignal } = {},
+  opts: { limit?: number; signal?: AbortSignal; now?: Date } = {},
 ): Promise<DeterministicDrainResult> {
   const limit = Math.min(Math.max(opts.limit ?? DEFAULT_LIMIT, 1), 50);
   const out: DeterministicDrainResult = {
@@ -294,7 +324,10 @@ export async function maybeRunDeterministicReviewDrain(
       out.skipped++;
       continue;
     }
-    if (rowLimitHoldExceedsPublishCap(row.reason, row.payload)) {
+    if (
+      rowLimitHoldCannotPublish(row.reason, row.payload)
+      && !rowLimitRecheckDue(opts.now)
+    ) {
       out.skipped++;
       continue;
     }
