@@ -144,7 +144,18 @@ with mock.patch.object(infisical_config.subprocess, 'run') as run:
         )
 
     def test_bad_url_is_rejected_before_spawn(self) -> None:
-        for url in ("-o/tmp/fixture", "file:///tmp/fixture", "https://"):
+        for url in (
+            "-o/tmp/fixture",
+            "file:///tmp/fixture",
+            "https://",
+            # urlsplit would strip these bytes before validating, while
+            # curl would have received the raw string: refuse before spawn.
+            "https://app.infisical.com/api\r\nX-Injected: 1",
+            "https://app.infisical.com/api\t",
+            " https://app.infisical.com/api",
+            "\x01https://app.infisical.com/api",
+            "https://app.infisical.com/\x00",
+        ):
             with self.subTest(url=url), mock.patch.object(infisical_config.subprocess, "run") as run:
                 with self.assertRaisesRegex(urllib.error.URLError, "invalid Infisical URL"):
                     _http_json(url)

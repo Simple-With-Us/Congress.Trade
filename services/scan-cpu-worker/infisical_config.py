@@ -99,12 +99,19 @@ def _curl_transport(
     urllib call did, so callers see the same failure shape as before.
     """
     # Treat the URL as data, never curl arguments or a local-file scheme.
+    # urlsplit strips ASCII tab/CR/LF and leading control/space characters
+    # before checking, so reject any raw URL carrying those bytes first:
+    # the value validated below must be the exact value handed to curl.
+    if not url or any(ord(char) <= 0x20 or ord(char) == 0x7F for char in url):
+        raise urllib.error.URLError("invalid Infisical URL")
     try:
         parsed_url = urllib.parse.urlsplit(url)
     except ValueError:
         raise urllib.error.URLError("invalid Infisical URL") from None
     if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
         raise urllib.error.URLError("invalid Infisical URL")
+    # Send the normalized form of the validated URL, never the raw string.
+    url = parsed_url.geturl()
     header_items = list(headers.items())
     header_items.append(("User-Agent", "Congress.Trade/scan-cpu-worker/1.0"))
     for _key, value in header_items:
