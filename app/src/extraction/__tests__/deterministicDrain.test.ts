@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   maybeRunDeterministicReviewDrain,
+  rowLimitHoldExceedsPublishCap,
   storedReviewPayloadIsIncomplete,
   sweepRejectedScannedForLocalVision,
 } from '../deterministicDrain.ts';
@@ -212,6 +213,31 @@ describe('maybeRunDeterministicReviewDrain', () => {
     expect(r.stillReview).toBe(0);
   });
 
+  it('skips a row-limit hold whose extract is still over the publish cap instead of re-extracting every minute', async () => {
+    // Regression: H-2026-20035402 (3,013 rows, 2,000-row cap) was re-extracted
+    // every minute, rewriting the payload and bumping review_revision ~1-2/min.
+    const payload = JSON.stringify({
+      truncated: true,
+      transactionCount: 3013,
+      transactions: Array.from({ length: 2000 }, () => ({ txDate: '2023-05-03', assetName: '3M Company', txType: 'B' })),
+    });
+    const { env } = makeEnv([{
+      doc_id: 'H-2026-20035402',
+      raw_object_key: 'raw/H-2026-20035402',
+      doc_kind: 'text_pdf',
+      extractor: 'textPdf',
+      reason: 'extraction_row_limit_exceeded_needs_reprocess:0.43',
+      payload,
+    }]);
+    const r = await maybeRunDeterministicReviewDrain(env, { limit: 5 });
+    expect(mocks.extractAndNormalize).not.toHaveBeenCalled();
+    expect(mocks.extractParsed).not.toHaveBeenCalled();
+    expect(mocks.normalize).not.toHaveBeenCalled();
+    expect(r.scanned).toBe(1);
+    expect(r.skipped).toBe(1);
+    expect(r.published).toBe(0);
+  });
+
   it('does not publish a truncated stored review payload; re-extracts instead', async () => {
     const payload = JSON.stringify({
       truncated: true,
@@ -317,5 +343,18 @@ describe('sweepRejectedScannedForLocalVision', () => {
     );
     expect(src).toContain("NOT LIKE '%local_vision_exhausted%'");
     expect(src).not.toMatch(/OR COALESCE\(f\.error, ''\) LIKE '%local_vision_exhausted%'/);
+  });
+});
+
+describe('rowLimitHoldExceedsPublishCap', () => {
+  it('holds only row-limit reasons whose full count exceeds the cap', () => {
+    const over = JSON.stringify({ transactionCount: 3013, truncated: true });
+    expect(rowLimitHoldExceedsPublishCap('extraction_row_limit_exceeded_needs_reprocess:0.43', over, 2000)).toBe(true);
+    // Once the cap is above the count, the hold drains again.
+    expect(rowLimitHoldExceedsPublishCap('extraction_row_limit_exceeded_needs_reprocess:0.43', over, 5000)).toBe(false);
+    expect(rowLimitHoldExceedsPublishCap('extraction_row_limit_exceeded_needs_reprocess:0.00', JSON.stringify({ transactionCount: 219 }), 2000)).toBe(false);
+    expect(rowLimitHoldExceedsPublishCap('low_confidence', over, 2000)).toBe(false);
+    expect(rowLimitHoldExceedsPublishCap('extraction_row_limit_exceeded', 'not json', 2000)).toBe(false);
+    expect(rowLimitHoldExceedsPublishCap('extraction_row_limit_exceeded', null, 2000)).toBe(false);
   });
 });

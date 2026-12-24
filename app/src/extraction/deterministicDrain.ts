@@ -10,7 +10,7 @@
 import type { Env, Filing, ParsedTx } from '../shared/types.ts';
 import { all, get, run } from '../shared/db.ts';
 import { extractAndNormalize, extractParsed } from './orchestrator.ts';
-import { isDeterministicExtractor, normalize } from './normalizer.ts';
+import { isDeterministicExtractor, MAX_PUBLISH_TRANSACTIONS_PER_FILING, normalize } from './normalizer.ts';
 import { countHousePtrTails } from './ptrTails.ts';
 import { recordIngestionDecision } from '../shared/ingestionDecisions.ts';
 import { DEFAULT_AGREEMENT_ATTEMPT_CAP } from './reviewQueueHealth.ts';
@@ -77,6 +77,31 @@ function payloadToParsedTx(row: Record<string, unknown>): ParsedTx {
     description: typeof row.description === 'string' ? row.description : null,
     supplementalText: typeof row.supplementalText === 'string' ? row.supplementalText : null,
   };
+}
+
+/**
+ * A row-limit review hold whose full extract is still larger than the per-filing
+ * publish cap cannot change on re-extraction: the same parser returns the same
+ * rows and normalize() routes them straight back to review.  Re-running it every
+ * minute only rewrites the stored payload and bumps review_revision, which also
+ * makes an admin manual publish race the drain (observed 2026-12-24:
+ * H-2026-20035402, 3,013 rows against the 2,000-row cap, revision climbing
+ * ~1-2/min since 2026-12-23).  Holds at or under the cap (for example a filing
+ * parked by an older, lower cap) still re-extract so they can publish.
+ */
+export function rowLimitHoldExceedsPublishCap(
+  reason: string | null | undefined,
+  payload: string | null | undefined,
+  cap: number = MAX_PUBLISH_TRANSACTIONS_PER_FILING,
+): boolean {
+  if (!(reason ?? '').toLowerCase().includes('extraction_row_limit')) return false;
+  if (!payload) return false;
+  try {
+    const parsed = JSON.parse(payload) as { transactionCount?: unknown };
+    return typeof parsed?.transactionCount === 'number' && parsed.transactionCount > cap;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -266,6 +291,10 @@ export async function maybeRunDeterministicReviewDrain(
       continue;
     }
     if (isAdminManualHold(row.reason)) {
+      out.skipped++;
+      continue;
+    }
+    if (rowLimitHoldExceedsPublishCap(row.reason, row.payload)) {
       out.skipped++;
       continue;
     }
