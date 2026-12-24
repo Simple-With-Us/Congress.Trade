@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import threading
 import unittest
 import urllib.error
@@ -118,6 +120,46 @@ class CurlTransportTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PATH": "/nonexistent"}):
             with self.assertRaises(urllib.error.URLError):
                 _http_json(self.url("/ok"))
+
+    def test_oversized_header_cannot_hang_before_curl_starts(self) -> None:
+        # Isolate the historically blocking path behind a hard outer deadline.
+        # A known-bad local port means no real external API is contacted.
+        script = """
+import urllib.error
+from unittest import mock
+import infisical_config
+with mock.patch.object(infisical_config.subprocess, 'run') as run:
+    try:
+        infisical_config._http_json('http://127.0.0.1:1/',
+            headers={'Authorization': 'Bearer ' + 'x' * 1048576}, timeout=1)
+    except urllib.error.URLError as exc:
+        assert str(exc.reason) == 'the curl header config exceeds pipe capacity'
+        run.assert_not_called()
+    else:
+        raise AssertionError('oversized headers unexpectedly accepted')
+"""
+        subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=os.path.dirname(infisical_config.__file__), check=True, timeout=5,
+        )
+
+    def test_bad_url_is_rejected_before_spawn(self) -> None:
+        for url in ("-o/tmp/fixture", "file:///tmp/fixture", "https://"):
+            with self.subTest(url=url), mock.patch.object(infisical_config.subprocess, "run") as run:
+                with self.assertRaisesRegex(urllib.error.URLError, "invalid Infisical URL"):
+                    _http_json(url)
+                run.assert_not_called()
+
+    def test_transport_diagnostic_never_echoes_stderr(self) -> None:
+        result = subprocess.CompletedProcess(["curl"], 60, stdout=b"", stderr=b"secret-fixture")
+        with mock.patch.object(infisical_config.subprocess, "run", return_value=result) as run:
+            with self.assertRaises(urllib.error.URLError) as ctx:
+                _http_json(self.url("/ok"))
+        self.assertIn("TLS certificate verification failed", str(ctx.exception))
+        self.assertNotIn("secret-fixture", str(ctx.exception))
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[argv.index("--url") + 1], self.url("/ok"))
+        self.assertEqual(argv[argv.index("--proto") + 1], "=http,https")
 
     def test_unsendable_header_value_is_refused(self) -> None:
         with self.assertRaises(urllib.error.URLError):
