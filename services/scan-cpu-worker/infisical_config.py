@@ -91,13 +91,27 @@ def _curl_transport(
     the request body travels over the child's stdin.  curl runs with -q first
     so no default .curlrc can re-enable redirects, weaken TLS, or reroute the
     request.  Redirects are not followed:  a 3xx comes back as its status and
-    _http_json raises it as an HTTP error, exactly as the previous urllib
-    stack treated it, so the token is never re-sent to another URL.  The
+    _http_json raises it as an HTTP error instead of following it as urllib
+    could, so the token is never re-sent to another URL.  The
     response body returns over the subprocess pipe and is held in memory only.
 
     Returns (status, body).  Transport-level failures raise URLError, as the
     urllib call did, so callers see the same failure shape as before.
     """
+    # Treat the URL as data, never curl arguments or a local-file scheme.
+    # urlsplit strips ASCII tab/CR/LF and leading control/space characters
+    # before checking, so reject any raw URL carrying those bytes first:
+    # the value validated below must be the exact value handed to curl.
+    if not url or any(ord(char) <= 0x20 or ord(char) == 0x7F for char in url):
+        raise urllib.error.URLError("invalid Infisical URL")
+    try:
+        parsed_url = urllib.parse.urlsplit(url)
+    except ValueError:
+        raise urllib.error.URLError("invalid Infisical URL") from None
+    if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+        raise urllib.error.URLError("invalid Infisical URL")
+    # Send the normalized form of the validated URL, never the raw string.
+    url = parsed_url.geturl()
     header_items = list(headers.items())
     header_items.append(("User-Agent", "Congress.Trade/scan-cpu-worker/1.0"))
     for _key, value in header_items:
@@ -108,10 +122,22 @@ def _curl_transport(
     config_write = None
     try:
         config_read, config_write = os.pipe()
-        view = memoryview(config.encode("utf-8"))
-        while view:
-            written = os.write(config_write, view)
-            view = view[written:]
+        # The reader does not exist until curl starts. A full pipe must
+        # refuse the request rather than hang boot before curl's deadline.
+        try:
+            os.set_blocking(config_write, False)
+            view = memoryview(config.encode("utf-8"))
+            while view:
+                written = os.write(config_write, view)
+                if written <= 0:
+                    raise urllib.error.URLError("the curl config pipe returned no progress")
+                view = view[written:]
+        except BlockingIOError:
+            raise urllib.error.URLError("the curl header config exceeds pipe capacity") from None
+        except urllib.error.URLError:
+            raise
+        except OSError:
+            raise urllib.error.URLError("the curl config pipe failed") from None
         os.close(config_write)
         config_write = None
         argv = [
@@ -132,7 +158,7 @@ def _curl_transport(
         ]
         if data_bytes is not None:
             argv += ["--data-binary", "@-"]
-        argv += [url]
+        argv += ["--globoff", "--proto", "=http,https", "--url", url]
         try:
             proc = subprocess.run(
                 argv,
@@ -151,7 +177,19 @@ def _curl_transport(
         if proc.returncode == 63:
             raise urllib.error.URLError("the response exceeds the size limit") from None
         if proc.returncode != 0:
-            raise urllib.error.URLError("curl exited %d" % proc.returncode)
+            # Fixed diagnostic labels, not stderr which can contain URLs or secrets.
+            detail = {
+                5: "proxy DNS lookup failed",
+                6: "DNS lookup failed",
+                7: "connection failed",
+                28: "request timed out",
+                35: "TLS handshake failed",
+                60: "TLS certificate verification failed",
+                77: "TLS CA configuration failed",
+            }.get(proc.returncode)
+            raise urllib.error.URLError(
+                "curl exited %d%s" % (proc.returncode, ": " + detail if detail else "")
+            )
         marker = b"\n__infisical_status__:"
         split = proc.stdout.rfind(marker)
         if split < 0:
