@@ -711,7 +711,11 @@ export async function markFmpSlotHttp429(
   cause: FmpSlotDaySkipCause = '429',
 ): Promise<void> {
   try {
-    await env.CONFIG_KV.put(fmpHttp429DayKey(slot, now), cause, { expirationTtl: 172800 });
+    const key = fmpHttp429DayKey(slot, now);
+    await env.CONFIG_KV.put(key, cause, { expirationTtl: 172800 });
+    if (cause === '429') {
+      await env.CONFIG_KV.put(key.replace('fmp-latency:http429:', 'fmp-latency:http429-at:'), now.toISOString(), { expirationTtl: 172800 });
+    }
   } catch {
     /* best effort */
   }

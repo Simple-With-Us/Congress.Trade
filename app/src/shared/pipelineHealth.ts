@@ -1731,6 +1731,11 @@ export async function checkPipelineHealth(
       for (const slot of ['1', '2']) {
         const raw = await env.CONFIG_KV.get<unknown>(`fmp-latency:http429:key${slot}:${day}`);
         if (raw == null || raw === 'unauthorized') continue;
+        const recordedAt = await env.CONFIG_KV.get<string>(`fmp-latency:http429-at:key${slot}:${day}`);
+        if (recordedAt) {
+          const at = Date.parse(recordedAt);
+          if (Number.isFinite(at) && at < nowMs - 24 * 3600 * 1000) continue;
+        }
         if (raw === '429') {
           total += 1;
           continue;

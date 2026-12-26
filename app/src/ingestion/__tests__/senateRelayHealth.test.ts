@@ -87,6 +87,10 @@ describe('refreshSenateRelayHealth', () => {
         SENATE_RELAY_URL: 'https://scout.jays.services/',
         CONFIG_KV: { put },
       } as unknown as Env);
+      await refreshSenateRelayHealth({
+        SENATE_RELAY_URL: 'https://scout.jays.services:8443/',
+        CONFIG_KV: { put },
+      } as unknown as Env);
       expect(fetchMock).not.toHaveBeenCalled();
       expect(put).not.toHaveBeenCalled();
     } finally {
