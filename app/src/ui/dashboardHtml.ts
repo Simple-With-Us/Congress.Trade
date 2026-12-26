@@ -33,6 +33,7 @@
 import { APP_STORE_URL } from './appLinks.ts';
 import { DASHBOARD_CSS_VERSION } from './dashboardStyles.ts';
 import { DASHBOARD_APP_JS_VERSION } from './dashboardClient.ts';
+import { banStatusSectionHtml } from './banStatus.ts';
 
 /** CT-1620: skeleton rows for the directory tables' initial paint, matching
  *  the skRows() shape the client script swaps in while loading (both keep
@@ -571,6 +572,7 @@ export const DASHBOARD_HTML = /* html */ `<!DOCTYPE html>
       </details>
     </div>
 
+${banStatusSectionHtml()}
     <!-- Disclosure timeliness -->
     <details class="section trends-fold" open>
       <summary class="tf-h">Disclosure Timeliness<span class="fold-cue" aria-hidden="true"></span></summary>
