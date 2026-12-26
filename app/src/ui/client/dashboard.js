@@ -890,6 +890,40 @@ function setBanner(text, isErr) {
     b.textContent = text;
   }
 }
+/* CT-1625: console is the only client-side signal (Sentry off). Best-effort
+   enrichments (drawer extras, pricing proof) still degrade silently for the
+   USER, but the failure now leaves a tagged trace instead of vanishing.
+   Never log user input, URLs, or error text (messages can carry request
+   data): fixed labels plus the error class name only. Repeats of the same
+   failure are deduplicated for 5 minutes so a broken endpoint cannot flood
+   the console. */
+var __CLOG_ERROR_KINDS = { Error: 1, TypeError: 1, RangeError: 1, SyntaxError: 1, ReferenceError: 1, EvalError: 1, URIError: 1, AggregateError: 1, AbortError: 1, TimeoutError: 1 };
+var __CLOG_EVENTS = {
+  benchmark: { 'history-reload-after-pause': 1, 'history-reload-after-run-all': 1 },
+  pricing: { 'proof-line-refresh': 1 },
+  'trade-drawer': { 'company-section-lazy-load': 1, 'performance-line-lazy-load': 1, 'filing-links-refresh': 1 }
+};
+var __CLOG_MAX_KEYS = 200;
+var __clogSeen = {};
+function cLogWarn(component, operation, err) {
+  try {
+    var componentEvents = __CLOG_EVENTS[component];
+    var componentLabel = componentEvents ? component : 'unknown';
+    var operationLabel = componentEvents && componentEvents[operation] ? operation : 'unknown';
+    var key = JSON.stringify([component, operation]);
+    var now = Date.now();
+    var seen = __clogSeen[key];
+    if (seen && now - seen.at < 5 * 60 * 1000) return;
+    if (!seen) {
+      var keys = Object.keys(__clogSeen);
+      if (keys.length >= __CLOG_MAX_KEYS) delete __clogSeen[keys[0]];
+    }
+    __clogSeen[key] = { at: now };
+    // Closed enum only: a forged class name (even identifier-shaped) is 'Error'.
+    var kind = err && err.name && __CLOG_ERROR_KINDS[String(err.name)] ? String(err.name) : 'Error';
+    console.warn(JSON.stringify({ ts: new Date(now).toISOString(), level: 'warn', component: componentLabel, event: operationLabel, errorKind: kind }));
+  } catch (e2) {}
+}
 function stateRow(cols, text) {
   return '<tr><td class="state" colspan="' + cols + '">' + esc(text) + '</td></tr>';
 }
@@ -2345,6 +2379,13 @@ function restoreFiltersFromUrl() {
         }
       });
     }
+    var dch = sp.get('dch');
+    if (dch && el('peopleChamber')) {
+      var chSel = el('peopleChamber');
+      for (var ci = 0; ci < chSel.options.length; ci++) {
+        if (chSel.options[ci].value === dch) { chSel.value = dch; break; }
+      }
+    }
     var dmode = sp.get('dmode') || sp.get('mode');
     if (dmode === 'assets' || dmode === 'people') {
       if (typeof setDirectoryMode === 'function') setDirectoryMode(dmode);
@@ -2353,6 +2394,25 @@ function restoreFiltersFromUrl() {
     if (dq && el('peopleQ')) {
       el('peopleQ').value = dq;
       if (typeof filterDirectory === 'function') filterDirectory();
+    }
+    var dsort = sp.get('dsort');
+    if (dsort) {
+      var dparts = String(dsort).split(':');
+      var dkey = dparts[0];
+      var ddir = dparts[1] === '1' ? 1 : (dparts[1] === '-1' ? -1 : 0);
+      var validSortKeys = DIRECTORY_MODE === 'assets'
+        ? ['name', 'type', 'trades', 'members']
+        : ['name', 'chamber', 'party', 'state', 'trades'];
+      if (ddir && validSortKeys.indexOf(dkey) >= 0) {
+        var sortTarget = DIRECTORY_MODE === 'assets' ? ASSETS_SORT : PEOPLE_SORT;
+        sortTarget.key = dkey;
+        sortTarget.dir = ddir;
+        if (DIRECTORY_MODE === 'assets') {
+          if (typeof filterAssetsDirectory === 'function') filterAssetsDirectory();
+        } else if (typeof filterPeopleDirectory === 'function') {
+          filterPeopleDirectory();
+        }
+      }
     }
   } catch (e) {}
 }
@@ -6559,7 +6619,7 @@ async function runChamberBenchmark(chamber, options) {
     return { status: 'completed', runId: completedRun.run && completedRun.run.id, reusedCells: reusedCells, reusedBillableCells: Number(started.reusedBillableCells || 0), callsNeedingReservation: callsNeedingReservation };
   } catch (error) {
     var stoppedMessage = label + ' benchmark paused: ' + error.message + '. Completed readings remain saved; select this run and Resume to continue.';
-    await loadBenchmarkHistory(selectedChamber).catch(function() {});
+    await loadBenchmarkHistory(selectedChamber).catch(function (e) { cLogWarn('benchmark', 'history-reload-after-pause', e); });
     if (msg) { msg.style.color = 'var(--neg)'; msg.textContent = stoppedMessage; }
     return { status: 'stopped', message: error.message };
   } finally {
@@ -6602,7 +6662,7 @@ async function runAllBenchmarks() {
     }
   }
   benchmarkState.chamber = originalChamber;
-  await loadBenchmarkHistory(originalChamber).catch(function() {});
+  await loadBenchmarkHistory(originalChamber).catch(function (e) { cLogWarn('benchmark', 'history-reload-after-run-all', e); });
   if (msg) {
     msg.style.color = summaries.length === 3 ? 'var(--pos)' : 'var(--warn)';
     msg.textContent = 'Run-all complete: ' + summaries.join(' · ');
@@ -7406,6 +7466,7 @@ function sortPeopleDirectory(key) {
     PEOPLE_SORT.key = key;
     PEOPLE_SORT.dir = key === 'trades' ? -1 : 1;
   }
+  syncDirectoryUrl();
   if (PEOPLE_CACHE && PEOPLE_CACHE.members) renderPeopleDirectory(PEOPLE_CACHE.members);
   else loadPeopleDirectory();
 }
@@ -7535,6 +7596,7 @@ function dirPartyLetter(p) {
   return s ? s.charAt(0).toUpperCase() : '';
 }
 function filterPeopleDirectory() {
+  syncDirectoryUrl();
   if (!PEOPLE_CACHE || !PEOPLE_CACHE.members) {
     loadPeopleDirectory();
     return;
@@ -7556,6 +7618,14 @@ function syncDirectoryUrl() {
     else u.searchParams.delete('dmode');
     if (q) u.searchParams.set('dq', q);
     else u.searchParams.delete('dq');
+    var chEl = el('peopleChamber');
+    var ch = chEl ? String(chEl.value || '') : '';
+    if (ch) u.searchParams.set('dch', ch);
+    else u.searchParams.delete('dch');
+    var activeSort = DIRECTORY_MODE === 'assets' ? ASSETS_SORT : PEOPLE_SORT;
+    var sortIsDefault = activeSort.key === 'trades' && activeSort.dir === -1;
+    if (!sortIsDefault) u.searchParams.set('dsort', activeSort.key + ':' + activeSort.dir);
+    else u.searchParams.delete('dsort');
     window.history.replaceState({}, '', u.pathname + u.search + u.hash);
   } catch (e) {}
 }
@@ -7647,6 +7717,7 @@ function sortAssetsDirectory(key) {
     ASSETS_SORT.key = key;
     ASSETS_SORT.dir = (key === 'trades' || key === 'members') ? -1 : 1;
   }
+  syncDirectoryUrl();
   if (ASSETS_CACHE && ASSETS_CACHE.assets) renderAssetsDirectory(ASSETS_CACHE.assets);
   else loadAssetsDirectory();
 }
@@ -9439,7 +9510,7 @@ function openTrade(row) {
     aGet('ticker/' + encodeURIComponent(displayTicker)).then(function (d) {
       var cEl = el('tradeCompany');
       if (cEl && d && d.ref) cEl.innerHTML = companySectionHtml(d.ref);
-    }).catch(function () {});
+    }).catch(function (e) { cLogWarn('trade-drawer', 'company-section-lazy-load', e); });
   }
   // Lazy-load the performance line (FMP-gated; "—"/note when unavailable).
   // No resolved ticker means no Performance section was rendered at all, so
@@ -9447,7 +9518,7 @@ function openTrade(row) {
   if (row.id && hasTicker && !row.isOption) {
     aGet('performance/' + encodeURIComponent(row.id)).then(function (d) {
       var pEl = el('tradePerf'); if (pEl) pEl.innerHTML = perfLineHtml(d, row.type);
-    }).catch(function () {});
+    }).catch(function (e) { cLogWarn('trade-drawer', 'performance-line-lazy-load', e); });
   }
   loadTradeFilingLinks(row);
 }
@@ -9492,7 +9563,7 @@ function loadTradeFilingLinks(row) {
       var html = tradeFilingLinksHtml(row, d.filing);
       if (html !== initial) target.innerHTML = html;
     })
-    .catch(function () {});
+    .catch(function (e) { cLogWarn('trade-drawer', 'filing-links-refresh', e); });
 }
 /* Rebuild a document link from its docId (H-YYYY-NNNN, S-NNNN, or numeric PTR ID) */
 function reconstructFilingUrl(docId) {
@@ -9931,7 +10002,7 @@ function openPricing(intent) {
   setPricingProof();
   fetchLatencySummary().then(function () {
     if (el('pricingOverlay').classList.contains('open')) setPricingProof();
-  }).catch(function () {});
+  }).catch(function (e) { cLogWarn('pricing', 'proof-line-refresh', e); });
   selectPlan(selectedPlan);
   /* /pricing redirects to ?pricing=1, which opens this modal from openDeepLink
      after the trades fetch — often BEFORE /auth/me.  Default ME.billing is
@@ -10305,6 +10376,10 @@ function showView(name, scrollId) {
 }
 document.querySelectorAll('nav.tabs a').forEach(function (b) {
   b.onclick = function (e) {
+    // CT-1619: a modified click (Ctrl/Cmd/Shift/Alt) or a middle click is the
+    // user asking the browser for a new tab or window.  Let the real href do
+    // that; only a plain primary click is intercepted for the SPA switch.
+    if (e && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button === 1 || e.button === 2)) return;
     // Tabs are real <a href="/?view=..."> now (SEOSOCIAL-02) so crawlers and
     // ctrl/cmd-click "open in new tab" work; preventDefault keeps the SPA
     // click-to-switch behaviour instead of a full navigation.

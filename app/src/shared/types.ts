@@ -755,7 +755,7 @@ export interface Env {
   INGEST_RELAY_URL?: string;
   /** Proxy gateway URL for routing Senate eFD requests. */
   SENATE_PROXY_URL?: string;
-  /** Residential proxy URL (e.g. Tailscale http://100.113.106.39:3128) for all gov scraping/probing. */
+  /** Residential proxy URL (e.g. http://proxy.example:3128) for all gov scraping/probing. */
   RESIDENTIAL_PROXY_URL?: string;
   RESIDENTIAL_PROXY_HOST?: string;
   RESIDENTIAL_PROXY_PORT?: string;

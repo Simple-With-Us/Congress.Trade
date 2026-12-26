@@ -22,6 +22,7 @@ describe('openRouterAttributionHeaders', () => {
     expect(headers['HTTP-Referer']).toBe(OPENROUTER_APP_REFERER);
     expect(headers['X-OpenRouter-Title']).toBe(OPENROUTER_APP_TITLE);
     expect(headers['X-Title']).toBe(OPENROUTER_APP_TITLE);
+    expect(headers['X-OpenRouter-App-Visibility']).toBe('hidden');
   });
 });
 

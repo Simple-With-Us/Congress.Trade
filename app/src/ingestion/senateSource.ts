@@ -34,6 +34,7 @@
  */
 
 import { trackedFetch } from '../shared/thirdPartyTelemetry.ts';
+import { logSwallowed } from '../shared/log.ts';
 // CT-2459: node-html-parser only (cheerio removed — it was a whole second
 // HTML parser stack for these three small extractions).
 import { parse } from 'node-html-parser';
@@ -489,6 +490,18 @@ export function looksLikeSenateAgreementWall(html: string): boolean {
 }
 
 /**
+ * Akamai Bot Manager's JavaScript behavioral challenge, which eFD answers the
+ * agreement POST with as HTTP 200 since 2026-12-20 (05:04 UTC): a small page
+ * with no agreement form and no sessionid cookie.  Signature verified against
+ * the live page (about 2,760 bytes).
+ */
+export function looksLikeSenateBotChallenge(html: string): boolean {
+  return /sec-if-cpt-container/i.test(html)
+    || /sec-bc-text-container/i.test(html)
+    || (/behavioral-content/i.test(html) && /sec-bc-/i.test(html));
+}
+
+/**
  * Extract the hidden csrfmiddlewaretoken from the landing page HTML.
  * Returns '' if not found.
  */
@@ -778,7 +791,7 @@ async function readSenateBodyPrefix(
       if (done) return { text: text + decoder.decode(), truncated: false };
       text += decoder.decode(value, { stream: true });
       if (text.length > maxChars) {
-        await reader.cancel().catch(() => {});
+        await reader.cancel().catch((e) => { logSwallowed('senate-source', 'reader-cancel-truncated', e); });
         return { text: text.slice(0, maxChars), truncated: true };
       }
     }
@@ -862,9 +875,10 @@ export async function establishSenateSession(
       cookie: jar.header(),
       referer: SENATE_SEARCH,
       origin: SENATE_BASE,
-      'sec-fetch-dest': 'document',
-      'sec-fetch-mode': 'navigate',
-      'sec-fetch-site': 'same-origin',
+      // No sec-fetch-* here: since 2026-12-20 eFD's Akamai Bot Manager answers
+      // this POST with a 200 JavaScript challenge when the navigation
+      // sec-fetch headers are sent, and with the normal 302 without them.
+      // The landing GET above keeps its sec-fetch headers.
     },
     body: agreeBody.toString(),
     redirect: 'manual',
@@ -875,7 +889,7 @@ export async function establishSenateSession(
   // refusal (since 2026-10-23 the Akamai edge answers this POST with 403
   // "Access Denied", CT-2442), and a refused jar must never reach KV.
   if (agree.status >= 300 && agree.status < 400) {
-    await agree.body?.cancel().catch(() => {});
+    await agree.body?.cancel().catch((e) => { logSwallowed('senate-source', 'agreement-redirect-body-cancel', e); });
   } else if (agree.status === 200) {
     // The form sits past byte 5,000 of eFD's landing page, so up to
     // SENATE_AGREEMENT_PAGE_MAX_CHARS is read, never the whole body.  An
@@ -893,6 +907,15 @@ export async function establishSenateSession(
     if (looksLikeSenateAgreementWall(page.text)) {
       throw new SenateHttpError('POST /search/home/', agree.status, senateServer(agree), {
         detail: 'still shows the agreement form',
+      });
+    }
+    // Akamai's challenge page carries no agreement form, so the check above
+    // would pass it; it sets no sessionid, and caching its jar made every
+    // later data POST fail with an origin 403.
+    if (looksLikeSenateBotChallenge(page.text)) {
+      throw new SenateHttpError('POST /search/home/', agree.status, senateServer(agree), {
+        detail: 'bot challenge page',
+        body: page.text.slice(0, 4096),
       });
     }
     if (page.truncated) {
@@ -1094,7 +1117,7 @@ export async function fetchSenatePtrFilings(
             `watcher: senate cached session invalid (HTTP ${data.status} ${logSafeHeaderToken(contentType)}, server=${logSafeHeaderToken(server)}), retrying handshake`,
           );
           if (sessionKv) {
-            await sessionKv.delete(SENATE_SESSION_KV_KEY).catch(() => {});
+            await sessionKv.delete(SENATE_SESSION_KV_KEY).catch((e) => { logSwallowed('senate-source', 'session-kv-delete', e); });
           }
           pageError = true;
           break;

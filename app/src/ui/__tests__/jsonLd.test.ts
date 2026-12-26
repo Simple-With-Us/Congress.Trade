@@ -75,6 +75,19 @@ describe('CT-1636 renderJsonLd', () => {
     expect(person.url).toBe('https://congress.trade/?member=P000197');
   });
 
+  it.each(['house-ca17-ro-khanna', 'EXEC-DJT'])(
+    'keeps the local Person URL but omits sameAs for internal filer ID %s',
+    (memberId) => {
+      const html = renderJsonLd(`https://congress.trade/?member=${memberId}`, {
+        memberDisplayName: 'Resolved filer',
+        memberBioguideId: memberId,
+      });
+      const person = blocks(html).find((x) => x['@type'] === 'Person');
+      expect(person).toMatchObject({ url: `https://congress.trade/?member=${memberId}` });
+      expect(person).not.toHaveProperty('sameAs');
+    },
+  );
+
   it('escapes "<" so DB content can never close the script tag', () => {
     const html = renderJsonLd('https://congress.trade/?member=X1', {
       memberDisplayName: 'Evil </script><script>alert(1)</script>',

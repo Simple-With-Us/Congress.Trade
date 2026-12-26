@@ -144,7 +144,7 @@ export interface OpenRouterVisionOptions {
 export function supportsNativeVision(model: string): boolean {
   const m = model.toLowerCase();
   if (m.includes('gpt-4o')) return true;
-  if (m.includes('gpt-5')) return true;
+  if (/\bgpt-[5-9](?:\b|[.\-])|gpt-(?:luna|astra|sol|terra)-latest/.test(m)) return true;
   // Anthropic slugs on OpenRouter are generation-suffixed family names
   // (anthropic/claude-sonnet-5, anthropic/claude-haiku-4.5, ...) — the old
   // claude-3/4/5 substring test missed every current slug and fell back to a
@@ -194,6 +194,35 @@ export function supportsStructuredOutputs(model: string): boolean {
   if (slash <= 0) return false;
   const vendor = m.slice(0, slash);
   return ['openai', 'anthropic', 'google', 'deepseek', 'qwen', 'x-ai'].includes(vendor);
+}
+
+/**
+ * Models on OpenRouter that omit `temperature` from `supported_parameters`
+ * (verified against live `/api/v1/models`, 2026-12-21): OpenAI GPT-5+/6+,
+ * `gpt-*-latest`, o1/o3/o4 reasoning models, and Anthropic Claude 5+ / Opus
+ * 4.7+ / `claude-*-latest`. Sending `temperature: 0` alongside
+ * `provider.require_parameters: true` causes OpenRouter to return HTTP 404
+ * "No endpoints found that can handle the requested parameters".
+ */
+export function supportsTemperature(model: string): boolean {
+  const m = model.trim().replace(/^~/, '').toLowerCase();
+  if (/^openai\/(?:gpt-[5-9](?:\b|[.\-])|gpt-(?:luna|astra|sol|terra|mini|chat)-latest|o[134](?:\b|-))/.test(m)) {
+    return false;
+  }
+  if (/^anthropic\/claude-(?:(?:haiku|sonnet|opus|fable|mythos)-(?:[5-9](?:\b|[.\-])|latest)|opus-4\.[789](?:\b|-))/.test(m)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * True when OpenRouter's routing funnel rejected the request with HTTP 404
+ * because no endpoint supports one of the requested parameters (e.g. a new
+ * reasoning model that dropped `temperature` while `require_parameters: true`
+ * is set).
+ */
+export function isParameterRoutingRejection(status: number, detail: string): boolean {
+  return status === 404 && /no endpoints found that can handle the requested parameters/i.test(detail);
 }
 
 /**
@@ -520,7 +549,8 @@ export class OpenRouterVisionExtractor implements Extractor {
 
       const callOpenRouter = async (
         includeEngine: boolean,
-      ): Promise<{ payload: OpenAIChatPayload } | { rejection: string; status: number }> => {
+        includeTemperature: boolean,
+      ): Promise<{ payload: OpenAIChatPayload } | { rejection: string; status: number; kind: 'engine' | 'temperature' }> => {
         const plugins = [
           { id: 'response-healing' },
           ...(includeEngine && engine ? [{ id: 'file-parser', pdf: { engine } }] : []),
@@ -546,7 +576,7 @@ export class OpenRouterVisionExtractor implements Extractor {
             },
             body: JSON.stringify({
               model,
-              temperature: 0,
+              ...(includeTemperature ? { temperature: 0 } : {}),
               max_tokens: MAX_TOKENS,
               response_format: structured
                 ? OPENROUTER_EXTRACTION_RESPONSE_FORMAT
@@ -578,7 +608,10 @@ export class OpenRouterVisionExtractor implements Extractor {
             /* ignore */
           }
           if (includeEngine && engine && isEngineOverrideRejection(res.status, detail)) {
-            return { rejection: detail, status: res.status };
+            return { rejection: detail, status: res.status, kind: 'engine' };
+          }
+          if (includeTemperature && isParameterRoutingRejection(res.status, detail)) {
+            return { rejection: detail, status: res.status, kind: 'temperature' };
           }
           if (isOpenRouterBudgetHttp(res.status, detail)) {
             await sendPushover(this.env, {
@@ -602,7 +635,7 @@ export class OpenRouterVisionExtractor implements Extractor {
                   },
                   body: JSON.stringify({
                     model,
-                    temperature: 0,
+                    ...(includeTemperature ? { temperature: 0 } : {}),
                     max_tokens: MAX_TOKENS,
                     response_format: structured
                       ? OPENROUTER_EXTRACTION_RESPONSE_FORMAT
@@ -677,21 +710,32 @@ export class OpenRouterVisionExtractor implements Extractor {
         return { payload: (await res.json()) as OpenAIChatPayload };
       };
 
-      let call = await callOpenRouter(true);
+      let includeEngine = true;
+      let includeTemperature = supportsTemperature(model);
+      let call = await callOpenRouter(includeEngine, includeTemperature);
       let degradedEngine = false;
-      if ('rejection' in call) {
-        // Account-level "Prevent overrides" (or an engine the account can't
-        // request) rejected the request-level engine. Degrade to OpenRouter's
-        // default selection (native → mistral-ocr) rather than failing.
-        console.warn(
-          `${this.name}: request-level engine '${engine}' rejected (${call.status}); retrying with default engine selection`,
-        );
-        degradedEngine = true;
-        const retried = await callOpenRouter(false);
-        if ('rejection' in retried) {
-          throw new Error(`${this.name}: OpenRouter API ${retried.status} ${retried.rejection}`);
+      for (let attempt = 0; attempt < 2 && 'rejection' in call; attempt++) {
+        if (call.kind === 'engine') {
+          // Account-level "Prevent overrides" (or an engine the account can't
+          // request) rejected the request-level engine. Degrade to OpenRouter's
+          // default selection (native → mistral-ocr) rather than failing.
+          console.warn(
+            `${this.name}: request-level engine '${engine}' rejected (${call.status}); retrying with default engine selection`,
+          );
+          degradedEngine = true;
+          includeEngine = false;
+        } else {
+          // Model dropped `temperature` from its supported parameters while
+          // `provider.require_parameters: true` is set. Retry once without it.
+          console.warn(
+            `${this.name}: parameter routing rejected '${model}' (${call.status}); retrying without temperature`,
+          );
+          includeTemperature = false;
         }
-        call = retried;
+        call = await callOpenRouter(includeEngine, includeTemperature);
+      }
+      if ('rejection' in call) {
+        throw new Error(`${this.name}: OpenRouter API ${call.status} ${call.rejection}`);
       }
       const { payload } = call;
 

@@ -22,19 +22,19 @@ describe('proxyFetch', () => {
 
   it('resolves proxy URL from various environment formats', () => {
     expect(
-      resolveResidentialProxyUrl({ RESIDENTIAL_PROXY_URL: 'http://100.113.106.39:3128' }),
-    ).toBe('http://100.113.106.39:3128');
+      resolveResidentialProxyUrl({ RESIDENTIAL_PROXY_URL: 'http://proxy.example:3128' }),
+    ).toBe('http://proxy.example:3128');
 
     expect(
-      resolveResidentialProxyUrl({ SENATE_PROXY_URL: 'http://100.113.106.39:8080' }),
-    ).toBe('http://100.113.106.39:8080');
+      resolveResidentialProxyUrl({ SENATE_PROXY_URL: 'http://proxy.example:8080' }),
+    ).toBe('http://proxy.example:8080');
 
     expect(
       resolveResidentialProxyUrl({
-        RESIDENTIAL_PROXY_URL: 'http://100.113.106.39:3128',
+        RESIDENTIAL_PROXY_URL: 'http://proxy.example:3128',
         SENATE_PROXY_URL: 'http://other:8080',
       }),
-    ).toBe('http://100.113.106.39:3128');
+    ).toBe('http://proxy.example:3128');
     expect(
       resolveResidentialProxyUrl({
         RESIDENTIAL_PROXY_HOST: 'proxy.internal',

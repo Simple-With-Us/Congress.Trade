@@ -53,6 +53,7 @@ import { notifyAdmin } from '../alerts/notify.ts';
 import { abortIfSignal } from '../shared/signalAbort.ts';
 import { readSetting } from '../settings/settingsService.ts';
 import { readDeliveryMode } from './deliveryMode.ts';
+import { logSwallowed } from '../shared/log.ts';
 
 export const DEFAULT_TARGET_FAILURE_THRESHOLD = 5;
 export const DEFAULT_TARGET_DAILY_ATTEMPT_CAP = 50;
@@ -436,7 +437,7 @@ export async function parkDelivery(
           `Latest quarantined transaction: ${txId}\nReason: ${note}`,
         dedupeKey: `target-parked-overflow:${subscriptionId}`,
         throttleSec: 3600,
-      }).catch(() => {});
+      }).catch((e) => { logSwallowed('delivery', 'target-parked-overflow-notify', e); });
       return 'quarantined';
     }
   } catch {

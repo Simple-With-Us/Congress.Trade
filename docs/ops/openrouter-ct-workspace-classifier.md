@@ -16,7 +16,7 @@ Workspace: **Congress.Trade** (`slug=congress-trade`, id `184ec6d1-9c7c-47db-9ea
 
 Helper: `app/src/shared/openRouterAttribution.ts`.
 
-Every OpenRouter call site must use:
+Deno extractor call sites use the shared helper; the Python vision worker sends the same app identity and vocabulary from its own transport:
 
 ```ts
 headers: { ...openRouterAttributionHeaders(), Authorization, Content-Type }
@@ -27,7 +27,8 @@ body: { model, messages, ..., ...buildOpenRouterClassifier(env, { purpose, servi
 
 | `purpose` | When | Typical `feature` |
 |-----------|------|-------------------|
-| `vision_extract` | Primary/failover vision PDF extract | `vision-extract-house` / `vision-extract-senate` / `vision-extract-executive` |
+| `vision_extract` | Primary/failover vision PDF extract, including the Python vision worker | `vision-extract-house` / `vision-extract-senate` / `vision-extract-executive` / `vision-worker-page-images` / `vision-worker-pdf` |
+| `text_extract` | Text-only extraction | `text-extract` |
 | `doc_class` | Pre-extract doc_class model call | `doc-class` |
 | `senate_paper_ocr` | Paper PTR page-image OCR | `senate-paper-ocr` |
 | `agreement_read` | (reserved) multi-model re-read | `agreement-*` |
@@ -38,14 +39,15 @@ Also on every request:
 
 - `HTTP-Referer: https://congress.trade`
 - `X-OpenRouter-Title: Congress.Trade`
+- `X-OpenRouter-App-Visibility: hidden` prevents a new public app entry; OpenRouter leaves an existing entry's visibility unchanged.
 - `trace.sourceApp: congress-trade`
 - `user: <docId>` when known (Activity dimension **Custom User ID**)
 
 ### How to view app-sent tags
 
-- [OpenRouter Logs](https://openrouter.ai/logs) → open a generation → request metadata / trace
-- Activity dimensions: **App**, **Custom User ID** (`user`), **Session ID**
-- Filter by purpose in Broadcast destinations that map `trace.purpose` to attributes
+- The [OpenRouter Broadcast documentation](https://openrouter.ai/docs/guides/features/broadcast#custom-metadata) guarantees delivery of `trace` tags to configured destinations. Arbitrary fields such as `trace.purpose` are not documented as native Activity Explore dimensions.
+- Use App attribution and the supported Activity filters for app, key, and session views where available. Do not substitute a trace tag for a classifier dimension.
+- Filter by purpose in Broadcast destinations that map `trace.purpose` to attributes.
 
 ---
 
@@ -116,7 +118,7 @@ Prefer senate_paper_ocr when the content is page images of Senate paper forms.
 |------|-----|
 | Exact, free, always-on purpose | App `trace.purpose` |
 | Soft inference when a call site forgot tags | Workspace classifier |
-| Cost by purpose in Activity rollups | Workspace classifier dimensions once active + app tags in logs |
+| Cost by purpose in Activity rollups | Workspace classifier dimensions once active; use Broadcast for app-sent trace tags |
 
 ---
 

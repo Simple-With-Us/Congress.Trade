@@ -44,6 +44,7 @@
  */
 
 import { SENATE_HOME, SENATE_SEARCH } from './senateSource.ts';
+import { logSwallowed } from '../shared/log.ts';
 
 /** The slice of the Playwright API this module uses, declared structurally
  *  so type-checking does not require the playwright package to be installed. */
@@ -120,12 +121,12 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
 function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (!signal) return work;
   if (signal.aborted) {
-    work.catch(() => {});
+    work.catch((e) => { logSwallowed('senate-browser-fetch', 'abortable-pre-aborted-work', e); });
     return Promise.reject(abortReason(signal));
   }
   return new Promise<T>((resolve, reject) => {
     const onAbort = (): void => {
-      work.catch(() => {});
+      work.catch((e) => { logSwallowed('senate-browser-fetch', 'abortable-onabort-work', e); });
       reject(abortReason(signal));
     };
     signal.addEventListener('abort', onAbort, { once: true });
@@ -170,7 +171,7 @@ export async function createSenateBrowserFetch(
   } catch (err) {
     // The caller only gets a handle to close on success, so a failed warm-up
     // must close the browser here or the Chromium process leaks.
-    await browser.close().catch(() => {});
+    await browser.close().catch((e) => { logSwallowed('senate-browser-fetch', 'warmup-failure-browser-close', e); });
     throw err;
   }
 
@@ -208,7 +209,7 @@ export async function createSenateBrowserFetch(
         await abortable(
           page
             .waitForFunction("() => document.title.includes('Find Reports')", undefined, { timeout: timeoutMs })
-            .catch(() => {}),
+            .catch((e) => { logSwallowed('senate-browser-fetch', 'agreement-title-wait', e); }),
           signal,
         );
       }
@@ -242,6 +243,6 @@ export async function createSenateBrowserFetch(
 
   return {
     fetchImpl,
-    close: async () => { await browser.close().catch(() => {}); },
+    close: async () => { await browser.close().catch((e) => { logSwallowed('senate-browser-fetch', 'browser-close', e); }); },
   };
 }

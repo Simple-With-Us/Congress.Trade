@@ -13,6 +13,7 @@
  */
 
 import type { Env } from './types.ts';
+import { logSwallowed } from './log.ts';
 
 export type LogoDisplay = 'tile' | 'transparent' | 'off';
 
@@ -37,7 +38,9 @@ async function snapshotLogoDisplay(): Promise<LogoDisplay | undefined> {
       const raw = appSettings().get(LOGO_DISPLAY_SETTING_KEY);
       if (raw !== undefined) return normalizeLogoDisplay(raw);
     }
-  } catch {}
+  } catch (e) {
+    logSwallowed('settings', 'logo-display-read', e);
+  }
   return undefined;
 }
 
@@ -75,6 +78,8 @@ export async function setLogoDisplay(env: Env, value: unknown): Promise<LogoDisp
   }
   try {
     await env.CONFIG_KV.put(KV_LOGO_KEY, val);
-  } catch {}
+  } catch (e) {
+    logSwallowed('settings', 'logo-display-write', e);
+  }
   return val;
 }

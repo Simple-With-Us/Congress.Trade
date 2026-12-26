@@ -55,7 +55,7 @@ import { checkReadiness } from '../shared/readiness.ts';
 import { checkPipelineHealth } from '../shared/pipelineHealth.ts';
 import { HOUSE_ASSET_TYPE_NAMES } from '../shared/assetTypes.ts';
 import { setFilingFiler } from './setFilingFiler.ts';
-import { listPeerPriceState, PriceStateQuerySchema, resetTerminalPeerPrices, ResetTerminalBodySchema } from './peerPriceState.ts';
+import { listPeerPriceState, PriceStateQuerySchema, resetNotCoveredPeerPrices, resetTerminalPeerPrices, ResetTerminalBodySchema } from './peerPriceState.ts';
 import { listIngestionDecisions, recordIngestionDecision } from '../shared/ingestionDecisions.ts';
 import { activeWindow, effectiveInterval, getConfig, setConfig } from '../shared/config.ts';
 import { uuid } from '../shared/ids.ts';
@@ -3614,8 +3614,13 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
     }
 
     const decision = body.decision;
-    if (decision !== 'confirm' && decision !== 'reject' && decision !== 'manual') {
-      return c.json({ error: "decision must be 'confirm', 'reject', or 'manual'" }, 400);
+    if (
+      decision !== 'confirm'
+      && decision !== 'reject'
+      && decision !== 'manual'
+      && decision !== 'verified_empty'
+    ) {
+      return c.json({ error: "decision must be 'confirm', 'reject', 'manual', or 'verified_empty'" }, 400);
     }
 
     let review: ReviewRow | null;
@@ -3699,6 +3704,77 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
         console.error('review reject: audit receipt failed', docId, (err as Error).message);
       }
       return c.json({ docId, decision: 'reject', resolved: true });
+    }
+
+    if (decision === 'verified_empty') {
+      const resolutionReason = typeof body.resolutionReason === 'string'
+        ? body.resolutionReason.trim()
+        : '';
+      if (resolutionReason.length < 5) {
+        return c.json(
+          { error: 'verified_empty requires a non-empty resolutionReason quoting the explicit-none wording (min 5 chars)' },
+          400,
+        );
+      }
+      const nowIso = new Date().toISOString();
+      const emptyResults = await batch(c.env.DB, [
+        [
+          `UPDATE transactions
+              SET deprecated_at = ?, deprecated_reason = ?
+            WHERE doc_id = ? AND source IN (${PIPELINE_TX_SOURCES_SQL})
+              AND deprecated_at IS NULL
+              AND EXISTS (SELECT 1 FROM review_queue
+                WHERE doc_id = ? AND resolved = 0 AND review_revision = ?)`,
+          [nowIso, resolutionReason, docId, docId, reviewRevision],
+        ],
+        [
+          `UPDATE review_queue
+              SET resolved = 1,
+                  reason = ?,
+                  agreement_claim_token = NULL,
+                  agreement_claimed_at = NULL,
+                  agreement_next_attempt_at = NULL,
+                  agreement_suppressed_at = ?,
+                  agreement_suppression_reason = ?,
+                  resolution_kind = 'verified_empty',
+                  resolution_reason = ?,
+                  resolved_at = ?,
+                  review_revision = review_revision + 1
+            WHERE doc_id = ? AND resolved = 0 AND review_revision = ?`,
+          [resolutionReason, nowIso, resolutionReason, resolutionReason, nowIso, docId, reviewRevision],
+        ],
+        [
+          `UPDATE filings
+              SET ingest_status = 'verified_empty', error = NULL
+            WHERE doc_id = ?
+              AND NOT EXISTS (SELECT 1 FROM transactions WHERE doc_id = ? AND deprecated_at IS NULL)
+              AND EXISTS (
+                SELECT 1 FROM review_queue
+                 WHERE doc_id = ? AND resolved = 1 AND resolution_kind = 'verified_empty'
+              )`,
+          [docId, docId, docId],
+        ],
+      ]);
+      if ((emptyResults[1]?.meta?.changes ?? 0) === 0) {
+        return c.json({ error: 'review item changed; reload it before deciding' }, 409);
+      }
+      try {
+        await recordIngestionDecision(c.env.DB, {
+          docId,
+          action: 'verified_empty',
+          source: 'admin',
+          actor: adminActor(c),
+          reason: resolutionReason,
+          payload: {
+            reviewCreatedAt: review.created_at,
+            priorReason: review.reason ?? null,
+          },
+          createdAt: nowIso,
+        });
+      } catch (err) {
+        console.error('review verified_empty: audit receipt failed', docId, (err as Error).message);
+      }
+      return c.json({ docId, decision: 'verified_empty', resolved: true, resolutionReason });
     }
 
     // confirm/manual: insert the (corrected or hand-entered) transactions.
@@ -11445,6 +11521,18 @@ async function recordScanReaderResult(
     return c.json(await resetTerminalPeerPrices(c.env, parsed.data.tickers));
   });
 
+  r.post('/securities/reset-not-covered', async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'invalid JSON body' }, 400);
+    }
+    const parsed = ResetTerminalBodySchema.safeParse(body);
+    if (!parsed.success) return c.json({ error: 'body must be {"tickers": string[1..500]}' }, 400);
+    return c.json(await resetNotCoveredPeerPrices(c.env, parsed.data.tickers));
+  });
+
   r.post('/securities/:ticker/price-unavailable', async (c) => {
     const rawTicker = c.req.param('ticker');
     const ticker = typeof rawTicker === 'string' ? rawTicker.trim().toUpperCase() : '';
@@ -12210,12 +12298,49 @@ async function recordScanReaderResult(
     return c.json({ ok: true, scanned: rows.length, updated });
   });
 
+  const backfillFmpDumpItemSchema = z
+    .object({
+      doc_id: z.string().optional(),
+      link: z.string().optional(),
+      disclosureDate: z.string().optional(),
+      filed_date: z.string().nullish(),
+      firstName: z.string().optional(),
+      lastName: z.string().optional(),
+    })
+    .passthrough();
+  const backfillFmpDumpsSchema = z.object({
+    chamber: z.string().min(1),
+    data: z.array(backfillFmpDumpItemSchema),
+  });
+  const backfillMassiveTickersSchema = z.array(
+    z
+      .object({
+        ticker: z.string().min(1),
+        name: z.string().min(1),
+      })
+      .passthrough()
+  );
+  const backfillObservationsSchema = z.array(
+    z
+      .object({
+        provider: z.string().min(1),
+        chamber: z.string().min(1),
+        provider_key: z.string().min(1),
+        first_observed_at: z.string().nullish(),
+        last_observed_at: z.string().nullish(),
+        source_url: z.string().nullish(),
+        filed_date: z.string().nullish(),
+        filer_name: z.string().nullish(),
+        payload: z.unknown().optional(),
+      })
+      .passthrough()
+  );
+
   // --- POST /backfill-fmp-dumps ---------------------------------------------
   r.post('/backfill-fmp-dumps', async (c) => {
-    let body: any = {};
-    try { body = await c.req.json(); } catch {}
-    const { chamber, data } = body;
-    if (!chamber || !Array.isArray(data)) return c.json({ error: 'invalid payload' }, 400);
+    const parsed = backfillFmpDumpsSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.json({ error: 'invalid payload' }, 400);
+    const { chamber, data } = parsed.data;
 
     let inserted = 0;
     for (const item of data) {
@@ -12251,9 +12376,11 @@ async function recordScanReaderResult(
 
   // --- POST /backfill-massive-tickers ---------------------------------------
   r.post('/backfill-massive-tickers', async (c) => {
-    let data: any[] = [];
-    try { data = await c.req.json(); } catch {}
-    if (!Array.isArray(data)) return c.json({ error: 'invalid payload' }, 400);
+    const parsed = backfillMassiveTickersSchema.safeParse(
+      await c.req.json().catch(() => undefined)
+    );
+    if (!parsed.success) return c.json({ error: 'invalid payload' }, 400);
+    const data = parsed.data;
 
     let inserted = 0;
     for (const item of data) {
@@ -12276,9 +12403,11 @@ async function recordScanReaderResult(
 
   // --- POST /backfill-observations ------------------------------------------
   r.post('/backfill-observations', async (c) => {
-    let data: any[] = [];
-    try { data = await c.req.json(); } catch {}
-    if (!Array.isArray(data)) return c.json({ error: 'invalid payload' }, 400);
+    const parsed = backfillObservationsSchema.safeParse(
+      await c.req.json().catch(() => undefined)
+    );
+    if (!parsed.success) return c.json({ error: 'invalid payload' }, 400);
+    const data = parsed.data;
 
     let inserted = 0;
     for (const item of data) {

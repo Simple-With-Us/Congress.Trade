@@ -70,6 +70,7 @@ import {
   readRetractionResumeFloor,
 } from './retractions.ts';
 import { readDeliveryMode } from './deliveryMode.ts';
+import { logSwallowed } from '../shared/log.ts';
 
 /** How often to poll D1 for new rows. */
 const POLL_INTERVAL_MS = 5_000;
@@ -164,7 +165,7 @@ export function createSseBackpressureStream(
     // the readable side observes the error. Initiating it immediately rejects
     // the pending write and discards buffered chunks without extending the
     // request deadline.
-    void writer.abort(reason).catch(() => {});
+    void writer.abort(reason).catch((e) => { logSwallowed('delivery', 'sse-writer-abort', e); });
   };
 
   return {
@@ -543,7 +544,7 @@ export async function acquireSseLease(
   const id = prefixedId('sse');
   const createdAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + SSE_LEASE_MS).toISOString();
-  await run(env.DB, 'DELETE FROM sse_leases WHERE expires_at <= ?', [createdAt]).catch(() => {});
+  await run(env.DB, 'DELETE FROM sse_leases WHERE expires_at <= ?', [createdAt]).catch((e) => { logSwallowed('delivery', 'sse-lease-sweep', e); });
   try {
     await run(
       env.DB,
@@ -562,7 +563,7 @@ export async function acquireSseLease(
 }
 
 export async function releaseSseLease(env: Env, leaseId: string): Promise<void> {
-  await run(env.DB, 'DELETE FROM sse_leases WHERE id = ?', [leaseId]).catch(() => {});
+  await run(env.DB, 'DELETE FROM sse_leases WHERE id = ?', [leaseId]).catch((e) => { logSwallowed('delivery', 'sse-lease-release', e); });
 }
 
 /**

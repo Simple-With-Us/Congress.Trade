@@ -53,6 +53,7 @@ import {
   fetchSenatePtrFilings,
   establishSenateSession,
   looksLikeSenateAgreementWall,
+  looksLikeSenateBotChallenge,
   formatSenateEfdTransportNote,
   parseSenateEfdTransportNote,
   readSenateEfdTransport,
@@ -706,6 +707,64 @@ describe('Senate eFD edge deny (CT-2442)', () => {
         'senate POST /search/home/ -> HTTP 200 still shows the agreement form (server=gunicorn)',
       );
       expect(kv.put).not.toHaveBeenCalled();
+    });
+
+    // Since 2026-12-20 (05:04 UTC) Akamai Bot Manager answers the agreement
+    // POST with a 200 JavaScript challenge when navigation sec-fetch headers
+    // are sent.  The page has no agreement form and sets no sessionid.
+    const BOT_CHALLENGE = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>'
+      + '<div id="sec-if-cpt-container" role="main"><div class="behavioral-content">'
+      + '<div id="sec-bc-text-container">Please wait while we verify your browser.</div>'
+      + '</div></div><script src="/_sec/cp_challenge/sec-cpt-int.js"><\/script></body></html>';
+
+    it('recognizes Akamai Bot Manager challenge markup, and not eFD pages', () => {
+      expect(looksLikeSenateBotChallenge(BOT_CHALLENGE)).toBe(true);
+      expect(looksLikeSenateBotChallenge('<div id="sec-bc-text-container"></div>')).toBe(true);
+      expect(looksLikeSenateBotChallenge('<div class="behavioral-content"><span class="sec-bc-tile"></span></div>')).toBe(true);
+      expect(looksLikeSenateBotChallenge('<div class="behavioral-content"></div>')).toBe(false);
+      expect(looksLikeSenateBotChallenge(LANDING_HTML)).toBe(false);
+      expect(looksLikeSenateBotChallenge('<html><table id="filedReports"></table></html>')).toBe(false);
+      expect(looksLikeSenateBotChallenge(AKAMAI_ACCESS_DENIED)).toBe(false);
+    });
+
+    it('rejects a 200 bot challenge page and never caches its sessionless jar', async () => {
+      const kv = memoryKv();
+      const { fetchImpl } = handshake(() =>
+        new Response(BOT_CHALLENGE, {
+          status: 200,
+          headers: { 'content-type': 'text/html', 'set-cookie': 'bm_sc=challenged; Path=/' },
+        }));
+
+      const err = await establishSenateSession({ kv, politeDelayMs: 0 }, fetchImpl).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(SenateHttpError);
+      expect((err as Error).message).toBe('senate POST /search/home/ -> HTTP 200 bot challenge page (server=unknown)');
+      expect(isSenateEdgeDeniedError(err)).toBe(false);
+      expect(kv.put).not.toHaveBeenCalled();
+    });
+
+    it('sends no sec-fetch-* headers on the agreement POST, but keeps them on the landing GET', async () => {
+      const seen: Array<{ method: string; headers: Headers }> = [];
+      const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+        seen.push({ method: (init?.method ?? 'GET').toUpperCase(), headers: new Headers(init?.headers) });
+        if (String(input).endsWith('/search/')) {
+          return new Response(LANDING_HTML, { headers: { 'set-cookie': 'csrftoken=csrf-cookie; Path=/' } });
+        }
+        return new Response('', { status: 302, headers: { 'set-cookie': 'sessionid=sess; Path=/' } });
+      }) as typeof fetch;
+
+      await establishSenateSession({ politeDelayMs: 0 }, fetchImpl);
+
+      expect(seen.map((c) => c.method)).toEqual(['GET', 'POST']);
+      const [landing, agree] = seen;
+      expect(landing.headers.get('sec-fetch-dest')).toBe('document');
+      expect(landing.headers.get('sec-fetch-mode')).toBe('navigate');
+      expect(landing.headers.get('sec-fetch-site')).toBe('none');
+      for (const name of ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site']) {
+        expect(agree.headers.has(name)).toBe(false);
+      }
+      expect(agree.headers.get('content-type')).toBe('application/x-www-form-urlencoded');
+      expect(agree.headers.get('referer')).toBe('https://efdsearch.senate.gov/search/');
     });
 
     it('names the Server header on a refused landing GET', async () => {

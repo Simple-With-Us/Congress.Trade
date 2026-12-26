@@ -12,6 +12,7 @@
 
 import type { Env, Transaction } from '../shared/types.ts';
 import { all, run, batch, get } from '../shared/db.ts';
+import { logSwallowed } from '../shared/log.ts';
 import type { SqlParam } from '../shared/db.ts';
 import { resolveSecret } from '../secrets/infisical.ts';
 import { notifyAdmin } from '../alerts/notify.ts';
@@ -4306,7 +4307,7 @@ export async function repairProviderObservationHashes(
         `DELETE FROM trade_provider_observations
           WHERE provider = ? AND chamber = ? AND provider_key = ? AND trade_hash = ?`,
         [row.provider, row.chamber, row.provider_key, row.trade_hash],
-      ).catch(() => {});
+      ).catch((err) => { logSwallowed('trade-latency', 'duplicate-observation-delete', err); });
       dropped++;
     }
   }
