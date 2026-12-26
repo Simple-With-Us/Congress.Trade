@@ -11,6 +11,7 @@
  */
 
 import type { Env } from '../shared/types.ts';
+import { isUsMarketTradingDay } from '../shared/usMarketCalendar.ts';
 import { ensurePriceUnavailableReasonColumn } from '../admin/ensurePeerSchema.ts';
 import { all, batchPrepared, first, get, run } from '../shared/db.ts';
 import {
@@ -504,8 +505,9 @@ export function easternDateString(from = new Date()): string {
 }
 
 /**
- * The most recent COMPLETED US trading day (YYYY-MM-DD): the latest weekday
- * strictly before *today in US Eastern time*, walking back over Sat/Sun.
+ * The most recent COMPLETED US trading day (YYYY-MM-DD): the latest US equity
+ * session strictly before *today in US Eastern time*, walking back over weekends
+ * and full-day US market holidays.
  *
  * Anchored on Eastern — NOT UTC — on purpose. The daily job fires at 00:00 UTC,
  * which is the PRIOR weekday's evening in ET, before that session's EOD close is
@@ -514,15 +516,16 @@ export function easternDateString(from = new Date()): string {
  * every run and were re-selected forever — the whole daily budget churning the
  * same head of the list instead of draining the backlog. Using the ET calendar
  * day and requiring the weekday strictly before it keeps the bar at/behind what
- * providers have actually published. Market holidays aren't modeled (they'd
- * over-select ~9 days/yr, each now a cheap incremental fetch), only weekends.
+ * providers have actually published. US market holidays are skipped too:
+ * otherwise every US equity looks stale after
+ * a holiday, repeatedly consuming the refresh budget and tripping the stall alarm.
  */
 export function lastTradingDay(from = new Date()): string {
   const { y, m, d } = easternYmd(from);
   // Anchor the ET calendar day at UTC midnight so the day/weekend math is exact.
   const day = new Date(Date.UTC(y, m - 1, d));
   day.setUTCDate(day.getUTCDate() - 1); // the prior session (today's isn't published yet)
-  while (day.getUTCDay() === 0 || day.getUTCDay() === 6) day.setUTCDate(day.getUTCDate() - 1);
+  while (!isUsMarketTradingDay(day)) day.setUTCDate(day.getUTCDate() - 1);
   return day.toISOString().slice(0, 10);
 }
 
