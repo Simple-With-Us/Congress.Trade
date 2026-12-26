@@ -13,6 +13,7 @@ final class CongressTradeStore: ObservableObject {
     @Published private(set) var tickerLeaderboard: [TickerLeaderboardItem] = []
     @Published private(set) var volumeSeries: [VolumeOverTimePoint] = []
     @Published private(set) var sectorFlow: [SectorFlowItem] = []
+    @Published private(set) var sectorBreakdown: [SectorBreakdownItem] = []
     @Published private(set) var memberLeaderboard: [MemberLeaderboardItem] = []
     @Published private(set) var clusterBuys: [ClusterBuyItem] = []
     @Published private(set) var trendingAssets: [TrendingItem] = []
@@ -37,6 +38,7 @@ final class CongressTradeStore: ObservableObject {
         var topPerformers: [TopPerformerItem] = []
         var marketCap: [MarketCapItem] = []
         var partySplit: PartySplitResponse?
+        var sectorBreakdown: [SectorBreakdownItem] = []
         var filingLag: FilingLagResponse?
         var conflicts: [ConflictCandidateItem] = []
         var latency: LatencySummary?
@@ -1079,6 +1081,7 @@ final class CongressTradeStore: ObservableObject {
         async let topPerformersTask = api.topPerformers(window: analyticsWindow, party: partyParam, chamber: chamberParam, type: typeParam)
         async let marketCapTask = api.marketCapBreakdown(window: analyticsWindow, party: partyParam, chamber: chamberParam, type: typeParam)
         async let partySplitTask = api.partySplit(window: analyticsWindow, party: partyParam, chamber: chamberParam, type: typeParam)
+        async let sectorBreakdownTask = api.sectorBreakdown(window: analyticsWindow, party: partyParam, chamber: chamberParam, type: typeParam)
         async let filingLagTask = api.filingLag(window: analyticsWindow, party: partyParam, chamber: chamberParam, type: typeParam)
         async let conflictsTask = api.conflicts(window: analyticsWindow, party: partyParam, chamber: chamberParam, type: typeParam)
         // Latency is independent of trends filters; load it fail-soft so a
@@ -1099,6 +1102,7 @@ final class CongressTradeStore: ObservableObject {
         snapshot.topPerformers = (try? await topPerformersTask)?.members ?? []
         snapshot.marketCap = (try? await marketCapTask)?.buckets ?? []
         snapshot.partySplit = try? await partySplitTask
+        snapshot.sectorBreakdown = (try? await sectorBreakdownTask)?.sectors ?? []
         snapshot.filingLag = try? await filingLagTask
         // Not `try?`: a decode mismatch here is a contract break, and swallowing
         // it is exactly how this section stayed invisible on iOS for weeks.
@@ -1130,6 +1134,7 @@ final class CongressTradeStore: ObservableObject {
         topPerformers = snapshot.topPerformers
         marketCapBuckets = snapshot.marketCap
         partySplit = snapshot.partySplit
+        sectorBreakdown = snapshot.sectorBreakdown
         filingLag = snapshot.filingLag
         conflicts = snapshot.conflicts
         latencySummary = snapshot.latency
