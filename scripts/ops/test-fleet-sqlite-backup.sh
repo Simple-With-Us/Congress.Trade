@@ -761,6 +761,16 @@ SH
   backup_one unknown "$SD/large.db" "$SD/link" > "$SD/log" 2>&1 || rc=$?
   assert_eq "$rc" 1 "failed disk measurement fails closed"
   assert_missing "$SD/actual/unknown-$STAMP.db" "failed disk measurement creates no dump"
+  ROOT="$SD/actual"
+  mkdir -p "$ROOT/congress"
+  printf 'old complete backup
+' > "$ROOT/congress/congress-trade-20260101T000000Z.db"
+  sha256sum "$ROOT/congress/congress-trade-20260101T000000Z.db" > "$ROOT/congress/congress-trade-20260101T000000Z.db.sha256"
+  age_file "$ROOT/congress/congress-trade-20260101T000000Z.db" 30
+  BACKUP_APP_LIST=(congress)
+  FLEET_BACKUP_LOCAL_COMPRESS=0
+  apply_local_retention > "$SD/retention.log" 2>&1
+  assert_exists "$ROOT/congress/congress-trade-20260101T000000Z.db" "failed preflight preserves old backups during retention"
   exit "$fail"
 ) || space_rc=$?
 [ "$space_rc" -eq 0 ] || fail=1

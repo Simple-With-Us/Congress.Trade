@@ -257,17 +257,20 @@ PY
 )"; then
     echo "[fleet-backup] FAIL $name could not measure free space for $dest_dir" >&2
     fleet_backup_alert "$name backup not started: could not measure free space for $dest_dir"
+    BACKUP_PREFLIGHT_FAILED=1
     return 1
   fi
   read -r available_bytes required_bytes <<< "$backup_space"
   if [[ ! "$available_bytes" =~ ^[0-9]+$ || ! "$required_bytes" =~ ^[0-9]+$ ]]; then
     echo "[fleet-backup] FAIL $name invalid free-space measurement for $dest_dir" >&2
     fleet_backup_alert "$name backup not started: invalid free-space measurement for $dest_dir"
+    BACKUP_PREFLIGHT_FAILED=1
     return 1
   fi
   if (( available_bytes < required_bytes )); then
     echo "[fleet-backup] FAIL $name insufficient disk space: available=${available_bytes} bytes required=${required_bytes} bytes" >&2
     fleet_backup_alert "$name backup not started: insufficient disk space (available=${available_bytes} bytes, required=${required_bytes} bytes)"
+    BACKUP_PREFLIGHT_FAILED=1
     return 1
   fi
 
@@ -536,6 +539,11 @@ apply_local_retention() {
   # Tests / callers may set ROOT without going through main; ensure app list.
   if [ "${#BACKUP_APP_LIST[@]}" -eq 0 ]; then
     backup_apps_selected || return 0
+  fi
+  if [ "${BACKUP_PREFLIGHT_FAILED:-0}" = "1" ]; then
+    echo "[fleet-backup] retention SKIP: disk-space preflight failed; preserving existing backups"
+    compress_complete_local_dumps
+    return 0
   fi
   prune_incomplete_dumps
   prune_by_age
