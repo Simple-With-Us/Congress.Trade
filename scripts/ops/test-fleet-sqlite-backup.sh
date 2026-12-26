@@ -707,6 +707,75 @@ fi
 FLEET_BACKUP_LOCAL_COMPRESS=1
 ROOT="$saved_root"
 
+# --- disk-space preflight (CT-2530) ----------------------------------------
+if command -v sqlite3 >/dev/null 2>&1; then
+space_rc=0
+(
+  SD="$TMP/space-test"
+  mkdir -p "$SD/actual" "$SD/bin"
+  ln -s "$SD/actual" "$SD/link"
+  sqlite3 "$SD/large.db" "CREATE TABLE t(x BLOB); INSERT INTO t VALUES (zeroblob(200000));"
+  sqlite3 "$SD/small.db" "CREATE TABLE t(x); INSERT INTO t VALUES (1);"
+  printf 'older backup\n' > "$SD/actual/older.db"
+  STAMP=20261226T000000Z
+  printf 'existing same-stamp backup\n' > "$SD/actual/large-$STAMP.db"
+  REAL_PYTHON="$(command -v python3)"
+  export REAL_PYTHON SD
+  cat > "$SD/bin/python3" <<'SH'
+#!/usr/bin/env bash
+if [ "$#" -eq 3 ] && [ "$1" = "-" ]; then
+  printf '%s\n' "$3" >> "$SD/measured"
+  [ "$FAKE_FREE_BYTES" != "fail" ] || exit 1
+  exec "$REAL_PYTHON" -c '
+import os, sys
+code = sys.stdin.read()
+class FS:
+    f_bavail = int(os.environ["FAKE_FREE_BYTES"])
+    f_frsize = 1
+os.statvfs = lambda path: FS()
+exec(code)
+' "$2" "$3"
+fi
+exec "$REAL_PYTHON" "$@"
+SH
+  chmod +x "$SD/bin/python3"
+  fleet_backup_alert() { printf '%s\n' "$1" >> "$SD/alerts"; }
+  export PATH="$SD/bin:$PATH"
+  export FAKE_FREE_BYTES=2147583648
+
+  rc=0
+  backup_one large "$SD/large.db" "$SD/link" > "$SD/log" 2>&1 || rc=$?
+  assert_eq "$rc" 1 "insufficient disk space fails the backup"
+  assert_eq "$(cat "$SD/actual/large-$STAMP.db")" "existing same-stamp backup" "preflight preserves existing destination"
+  assert_eq "$(cat "$SD/actual/older.db")" "older backup" "preflight preserves older backups"
+  assert_eq "$(cat "$SD/measured")" "$(readlink -f "$SD/actual")" "preflight measures resolved backup directory"
+  assert_eq "$(grep -c 'insufficient disk space' "$SD/alerts" || true)" 1 "insufficient disk space sends an alert"
+
+  rc=0
+  backup_one small "$SD/small.db" "$SD/link" > "$SD/log" 2>&1 || rc=$?
+  assert_eq "$rc" 0 "a smaller database still backs up after another lacks space"
+  assert_exists "$SD/actual/small-$STAMP.db.sha256" "smaller database backup completes"
+
+  export FAKE_FREE_BYTES=fail
+  rc=0
+  backup_one unknown "$SD/large.db" "$SD/link" > "$SD/log" 2>&1 || rc=$?
+  assert_eq "$rc" 1 "failed disk measurement fails closed"
+  assert_missing "$SD/actual/unknown-$STAMP.db" "failed disk measurement creates no dump"
+  ROOT="$SD/actual"
+  mkdir -p "$ROOT/congress"
+  printf 'old complete backup
+' > "$ROOT/congress/congress-trade-20260101T000000Z.db"
+  sha256sum "$ROOT/congress/congress-trade-20260101T000000Z.db" > "$ROOT/congress/congress-trade-20260101T000000Z.db.sha256"
+  age_file "$ROOT/congress/congress-trade-20260101T000000Z.db" 30
+  BACKUP_APP_LIST=(congress)
+  FLEET_BACKUP_LOCAL_COMPRESS=0
+  apply_local_retention > "$SD/retention.log" 2>&1
+  assert_exists "$ROOT/congress/congress-trade-20260101T000000Z.db" "failed preflight preserves old backups during retention"
+  exit "$fail"
+) || space_rc=$?
+[ "$space_rc" -eq 0 ] || fail=1
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo "FAILED"
   exit 1
