@@ -75,6 +75,7 @@
  */
 
 import type { Env, ParsedTx, Transaction } from '../shared/types.ts';
+import { logSwallowed } from '../shared/log.ts';
 import { all, batch, fromBool, get, run } from '../shared/db.ts';
 import { abortIfSignal } from '../shared/signalAbort.ts';
 import {
@@ -2866,7 +2867,7 @@ export async function handleAgreementCheck(
     if (claimed.attempts >= max) {
       await leaveInReviewHighPriority(
         env, docId, tier, modelLabels(models), null, 'handler_error_attempt_cap', claimed.token,
-      ).catch(() => {});
+      ).catch((err) => { logSwallowed('extraction', 'terminal-review-update', err); });
       await finishTerminalClaim(env, docId, claimed.token, max);
     } else {
       await releaseForRetry(env, docId, claimed.token, claimed.attempts);

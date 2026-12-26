@@ -30,6 +30,7 @@
 
 import type { Extractor, ExtractorInput, ExtractorResult } from '../extractors/types.ts';
 import type { Env, Filing, ParsedTx } from '../shared/types.ts';
+import { logSwallowed } from '../shared/log.ts';
 // CT-2459: unpdf (pdf.js) dynamic-imported at first use (startup graph trim).
 import { resolveSecret } from '../secrets/infisical.ts';
 import { sendPushover } from '../shared/pushover.ts';
@@ -618,7 +619,7 @@ export class OpenRouterVisionExtractor implements Extractor {
               title: 'OpenRouter Budget Alert',
               message: `OpenRouter HTTP ${res.status} budget cap reached for model ${model} (doc: ${docId ?? 'unknown'}). Circuit will trip after a short burst; not waiting on credits as a strategy.`,
               priority: 1,
-            }).catch(() => {});
+            }).catch((err) => { logSwallowed('extraction', 'budget-alert-send', err); });
 
             const backupKey = (await resolveSecret(this.env, 'OPENROUTER_BACKUP_API_KEY')).value;
             if (backupKey && backupKey !== key) {
