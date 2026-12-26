@@ -4,8 +4,8 @@
  *
  * Labels whether a cached current price is fresh enough for excess-return math
  * and customer-facing "current" copy.  Uses the same last-trading-day bar as
- * selectTickersNeedingPrices / price-needs export (Eastern calendar, weekends
- * only — not exchange holidays).
+ * selectTickersNeedingPrices / price-needs export (Eastern calendar, excluding
+ * weekends and full-day US market holidays).
  */
 
 import { lastTradingDay } from './service.ts';

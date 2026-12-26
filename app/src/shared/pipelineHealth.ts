@@ -10,6 +10,7 @@ import {
   OGE_TEXT_UNREADABLE_DECISION_ACTION } from './ingestionDecisions.ts';
 import { logSwallowed } from './log.ts';
 import { all, get } from './db.ts';
+import { resolveUsMarketPriceDate } from './usMarketPriceDate.ts';
 import { getLastPollAt } from './config.ts';
 import {
   countReviewQueueBuckets,
@@ -337,7 +338,7 @@ export interface PipelineSignals {
    */
   senateFetcher?: SenateFetcherHealth | null;
   /**
-   * Newest daily price bar we hold for any ticker (MAX securities_ref.latest_price_date,
+   * Newest daily price bar on a US trading day (from securities_ref.latest_price_date,
    * an indexed column — price_eod itself is 1.4M rows).  Absent = the signal builder
    * predates this check (skipped); null = collection failed or no prices at all (unknown).
    */
@@ -1601,7 +1602,10 @@ export async function checkPipelineHealth(
   try {
     // securities_ref.latest_price_date is indexed (migration 0043); scanning price_eod (1.4M rows) for MAX(date) is not.
     const res = await get<{ d: string | null }>(env.DB, 'SELECT MAX(latest_price_date) AS d FROM securities_ref');
-    priceEodLatestDate = res?.d ?? null;
+    const latest = res?.d ?? null;
+    priceEodLatestDate = await resolveUsMarketPriceDate(env.DB, latest);
+    // Preserve the stored representation when it already names a US session.
+    if (latest && priceEodLatestDate === latest.slice(0, 10)) priceEodLatestDate = latest;
   } catch (e) {
     logSwallowed('pipeline-health', 'price-eod-latest-date-probe', e);
   }

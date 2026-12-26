@@ -184,10 +184,10 @@ describe('st_peer_prices stall detector', () => {
     seedTrade('FRESH');
     db.prepare(
       `INSERT INTO securities_ref (ticker, latest_price_date, price_checked_at, source)
-       VALUES ('FRESH', '2026-10-10', datetime('now'), 'socratic')`,
+       VALUES ('FRESH', '2026-10-09', datetime('now'), 'socratic')`,
     ).run();
     db.prepare(
-      `INSERT INTO price_eod (ticker, date, close) VALUES ('FRESH', '2026-10-10', 100)`,
+      `INSERT INTO price_eod (ticker, date, close) VALUES ('FRESH', '2026-10-09', 100)`,
     ).run();
 
     const now = new Date('2026-10-12T18:00:00.000Z');
