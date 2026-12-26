@@ -1720,35 +1720,40 @@ export async function checkPipelineHealth(
     logSwallowed('pipeline-health', 'provider-freshness-assembly', e);
   }
 
-  // 2026-09-21: count 24h 429s across both FMP latency slots. Cheaper to read
-  // than to maintain a separate counter on every probe — keys auto-expire
-  // after 48h anyway (see tradeLatency.ts:644-686 for the key shape).
+  // Read the known daily flags directly. The Deno KV shim does not implement
+  // list(), which previously left http429s24h null on every production check.
+  // Each flag marks one key as rate-limited for that UTC day; "429" is the
+  // stored cause, not a count.
   try {
-    const kvList = await env.CONFIG_KV.list({ prefix: 'fmp-latency:http429:key' });
     let total = 0;
-    for (const k of kvList.keys) {
-      // Read as text first: markFmpSlotHttp429 stores the raw flag "1", and a
-      // 'json' read of that flag returns the number 1 (no throw), whose .count
-      // is undefined — the old catch fallback was unreachable and the counter
-      // silently summed 0 for every key.
-      let raw: string | null = null;
-      try {
-        raw = await env.CONFIG_KV.get(k.name);
-      } catch {
-        raw = null;
+    for (const offset of [0, 1]) {
+      const day = new Date(nowMs - offset * 24 * 3600 * 1000).toISOString().slice(0, 10);
+      for (const slot of ['1', '2']) {
+        const raw = await env.CONFIG_KV.get<unknown>(`fmp-latency:http429:key${slot}:${day}`);
+        if (raw == null || raw === 'unauthorized') continue;
+        const recordedAt = await env.CONFIG_KV.get<string>(`fmp-latency:http429-at:key${slot}:${day}`);
+        if (recordedAt) {
+          const at = Date.parse(recordedAt);
+          if (Number.isFinite(at) && at < nowMs - 24 * 3600 * 1000) continue;
+        }
+        if (raw === '429') {
+          total += 1;
+          continue;
+        }
+        let value: unknown = raw;
+        if (typeof raw === 'string') {
+          try {
+            value = JSON.parse(raw);
+          } catch {
+            value = raw;
+          }
+        }
+        const parsed = Http429ValueSchema.safeParse(value);
+        if (!parsed.success) continue;
+        const v = parsed.data;
+        const n = typeof v === 'string' ? Number(v) : v.count;
+        if (Number.isFinite(n) && n > 0) total += n;
       }
-      if (raw == null) continue;
-      let value: unknown = raw;
-      try {
-        value = JSON.parse(raw);
-      } catch {
-        value = raw;
-      }
-      const parsed = Http429ValueSchema.safeParse(value);
-      if (!parsed.success) continue; // malformed value: reject, don't coerce
-      const v = parsed.data;
-      const n = typeof v === 'string' ? Number(v) : v.count;
-      if (Number.isFinite(n) && n > 0) total += n;
     }
     if (fmpLatency) fmpLatency.http429s24h = total;
   } catch (e) {

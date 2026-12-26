@@ -134,6 +134,39 @@ export function rowLimitRecheckDue(now: Date = new Date()): boolean {
   return now.getUTCMinutes() < ROW_LIMIT_RECHECK_WINDOW_MINUTES;
 }
 
+// The minute tick and the autonomy sweep share this drain. Remember the claim
+// before extracting so neither caller repeats a 300+ page extraction in the
+// same hour, including when the first attempt fails or times out.
+const rowLimitRechecks = new WeakMap<object, Map<string, string>>();
+
+async function claimRowLimitRecheck(env: Env, docId: string, now: Date): Promise<boolean> {
+  const hour = now.toISOString().slice(0, 13);
+  const scope = (env.DB ?? env) as object;
+  let claims = rowLimitRechecks.get(scope);
+  if (!claims) {
+    claims = new Map();
+    rowLimitRechecks.set(scope, claims);
+  }
+  if (claims.get(docId) === hour) return false;
+  claims.set(docId, hour);
+  if (claims.size > 500) {
+    for (const [id, claimedHour] of claims) {
+      if (claimedHour !== hour) claims.delete(id);
+    }
+  }
+  const key = `deterministic-drain:row-limit-recheck:${docId}`;
+  try {
+    if (env.CONFIG_KV) {
+      const previous = await env.CONFIG_KV.get(key);
+      if (previous === hour) return false;
+      await env.CONFIG_KV.put(key, hour, { expirationTtl: 7200 });
+    }
+  } catch (err) {
+    console.warn('deterministicDrain: could not persist row-limit recheck:', docId, (err as Error).message);
+  }
+  return true;
+}
+
 /**
  * An admin reopen-rejected or unpublish leaves the item open only so a human
  * can publish rows read from the official document.  Observed 2026-12-10
@@ -324,12 +357,13 @@ export async function maybeRunDeterministicReviewDrain(
       out.skipped++;
       continue;
     }
-    if (
-      rowLimitHoldCannotPublish(row.reason, row.payload)
-      && !rowLimitRecheckDue(opts.now)
-    ) {
-      out.skipped++;
-      continue;
+    const heldByRowLimit = rowLimitHoldCannotPublish(row.reason, row.payload);
+    if (heldByRowLimit) {
+      const now = opts.now ?? new Date();
+      if (!rowLimitRecheckDue(now) || !(await claimRowLimitRecheck(env, row.doc_id, now))) {
+        out.skipped++;
+        continue;
+      }
     }
     if (!isDeterministicExtractor(row.extractor, row.doc_kind)) {
       out.skipped++;
@@ -363,6 +397,20 @@ export async function maybeRunDeterministicReviewDrain(
           payload: { extractor: row.extractor, docKind: row.doc_kind },
         }).catch(() => undefined);
       } else {
+        // The first full extraction may confirm that this filing is still
+        // unpublishable. Do not parse the same large document a second time.
+        if (heldByRowLimit) {
+          const current = await get<{ reason: string | null; payload: string | null }>(
+            env.DB,
+            'SELECT reason, payload FROM review_queue WHERE doc_id = ? AND resolved = 0',
+            [row.doc_id],
+          );
+          if (current && rowLimitHoldCannotPublish(current.reason, current.payload)) {
+            out.stillReview++;
+            continue;
+          }
+        }
+        if (opts.signal?.aborted) break;
         // Fallback: extractParsed + normalize once more with explicit extractor.
         const extracted = await extractParsed(env, row.doc_id);
         if (!extracted || !isDeterministicExtractor(extracted.extractor, extracted.filing.docKind)) {
