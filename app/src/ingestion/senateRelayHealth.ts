@@ -139,6 +139,12 @@ export async function probeSenateRelay(
 }
 
 export async function refreshSenateRelayHealth(env: Env, now = new Date()): Promise<void> {
+  // The owner retired this Mac relay on 2026-09-09. Senate fetching ignores it,
+  // and pipeline health monitors the residential proxy instead. Probing the
+  // retired host every minute only creates failed requests and telemetry.
+  if (senateRelayHost(senateRelayBaseUrl(env.SENATE_RELAY_URL)) === 'scout.jays.services') {
+    return;
+  }
   await probeSenateRelay(env, now);
 }
 

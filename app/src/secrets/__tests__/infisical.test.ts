@@ -808,3 +808,54 @@ describe('Infisical service-token mode', () => {
     expect(isServiceTokenMode(env())).toBe(false);
   });
 });
+
+describe('Infisical concurrent refresh coalescing', () => {
+  function serviceEnv(id: string): Env {
+    return env({
+      INFISICAL_APP_PROJECT_ID: id,
+      INFISICAL_APP_TOKEN: 'test-app-token',
+      INFISICAL_SHARED_TOKEN: 'test-shared-token',
+    } as Partial<Env>);
+  }
+
+  it('shares one refresh among concurrent callers and still honors forced refreshes', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const fetchMock = vi.fn(async () => {
+      await gate;
+      return Response.json({ secrets: [{ secretKey: 'FMP_API_KEY', secretValue: 'fixture' }] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const e = serviceEnv('app-project-coalesced');
+    const calls = [
+      refreshSecrets(e),
+      resolveSecret(e, 'FMP_API_KEY'),
+      resolveSecret(e, 'FMP_API_KEY'),
+      getMergedSecretValues(e),
+      refreshSecrets(e),
+    ];
+    release();
+    await Promise.all(calls);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await refreshSecrets(e, { force: true });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('lets a waiting caller abort without cancelling the shared refresh', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      await gate;
+      return Response.json({ secrets: [{ secretKey: 'FMP_API_KEY', secretValue: 'fixture' }] });
+    }));
+    const e = serviceEnv('app-project-coalesced-abort');
+    const leader = refreshSecrets(e);
+    const controller = new AbortController();
+    const waiter = refreshSecrets(e, { signal: controller.signal });
+    controller.abort(new Error('waiter stopped'));
+    await expect(waiter).rejects.toThrow('waiter stopped');
+    release();
+    await expect(leader).resolves.toMatchObject({ cacheReady: true });
+  });
+});

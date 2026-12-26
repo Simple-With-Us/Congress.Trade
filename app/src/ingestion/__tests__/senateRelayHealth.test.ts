@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   isSenateRelayUnreachable,
   probeSenateRelay,
+  refreshSenateRelayHealth,
   senateRelayAuthHeaders,
   senateRelayHost,
   senateRelayBaseUrl,
@@ -72,6 +73,40 @@ describe('probeSenateRelay cleanup', () => {
       expect(line).not.toContain('relay.example.test');
     } finally {
       warn.mockRestore();
+    }
+  });
+});
+
+describe('refreshSenateRelayHealth', () => {
+  it('does not poll or write telemetry state for the retired Mac relay', async () => {
+    const fetchMock = vi.fn();
+    const put = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await refreshSenateRelayHealth({
+        SENATE_RELAY_URL: 'https://scout.jays.services/',
+        CONFIG_KV: { put },
+      } as unknown as Env);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(put).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('still polls a different configured relay', async () => {
+    const fetchMock = vi.fn(async () => new Response('ok'));
+    const put = vi.fn(async () => {});
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await refreshSenateRelayHealth({
+        SENATE_RELAY_URL: 'https://relay.example.test',
+        CONFIG_KV: { put },
+      } as unknown as Env);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(put).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

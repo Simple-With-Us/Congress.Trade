@@ -270,6 +270,46 @@ describe('maybeRunDeterministicReviewDrain', () => {
     expect(r.skipped).toBe(0);
   });
 
+  it('rechecks an over-cap hold at most once per UTC hour, including after a restart', async () => {
+    const rows = [{
+      doc_id: 'H-2026-20035402',
+      raw_object_key: 'raw/H-2026-20035402',
+      doc_kind: 'text_pdf',
+      extractor: 'textPdf',
+      reason: 'extraction_row_limit_exceeded_needs_reprocess:0.43',
+      payload: JSON.stringify({ truncated: true, transactionCount: 3013, transactions: [] }),
+    }];
+    const store = new Map<string, string>();
+    const kv = {
+      get: async (key: string) => store.get(key) ?? null,
+      put: async (key: string, value: string) => { store.set(key, value); },
+    };
+    const first = makeEnv(rows).env;
+    Object.assign(first, { CONFIG_KV: kv });
+    mocks.extractAndNormalize.mockResolvedValue(undefined);
+    mocks.extractParsed.mockResolvedValue(null);
+
+    for (let minute = 0; minute < 5; minute++) {
+      await maybeRunDeterministicReviewDrain(first, {
+        limit: 5, now: new Date(Date.UTC(2026, 11, 26, 16, minute)),
+      });
+    }
+    expect(mocks.extractAndNormalize).toHaveBeenCalledTimes(1);
+
+    const restarted = makeEnv(rows).env;
+    Object.assign(restarted, { CONFIG_KV: kv });
+    const again = await maybeRunDeterministicReviewDrain(restarted, {
+      limit: 5, now: new Date('2026-12-26T16:04:30Z'),
+    });
+    expect(again.skipped).toBe(1);
+    expect(mocks.extractAndNormalize).toHaveBeenCalledTimes(1);
+
+    await maybeRunDeterministicReviewDrain(restarted, {
+      limit: 5, now: new Date('2026-12-26T17:00:00Z'),
+    });
+    expect(mocks.extractAndNormalize).toHaveBeenCalledTimes(2);
+  });
+
   it('does not publish a truncated stored review payload; re-extracts instead', async () => {
     const payload = JSON.stringify({
       truncated: true,

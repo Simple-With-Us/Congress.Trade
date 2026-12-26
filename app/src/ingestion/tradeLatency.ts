@@ -13,6 +13,7 @@
 import type { Env, Transaction } from '../shared/types.ts';
 import { all, run, batch, get } from '../shared/db.ts';
 import { logSwallowed } from '../shared/log.ts';
+import { isUsMarketTradingDay } from '../shared/usMarketCalendar.ts';
 import type { SqlParam } from '../shared/db.ts';
 import { resolveSecret } from '../secrets/infisical.ts';
 import { notifyAdmin } from '../alerts/notify.ts';
@@ -529,8 +530,13 @@ const FMP_LATENCY_KEY_SECONDARY = `${FMP_LATENCY_KEY_PRIMARY}_2`;
 const FMP_LATENCY_SLOT2_SECRET_NAMES = [FMP_LATENCY_KEY_SECONDARY, 'FMP_API_KEY'] as const;
 const FMP_LATENCY_SECRET_NAMES = [FMP_LATENCY_KEY_PRIMARY, FMP_LATENCY_KEY_SECONDARY] as const;
 type FmpLatencyKeySlot = '1' | '2';
-/** Free-tier daily limit is 250; reserve margin so we never trip the hard wall. */
-export const FMP_LATENCY_DAILY_CAP_PER_KEY = 235;
+/** Free-tier daily limit is 250, but production also hit a weekly limit:
+ * every Saturday in November and December 2026 both keys returned 429 after
+ * roughly 1,580 calls per key since Sunday. Keep the whole week well below it. */
+export const FMP_LATENCY_DAILY_CAP_PER_KEY = 180;
+/** Weekends and US market holidays rarely publish congressional disclosures.
+ * 80 calls = 40 two-chamber probes per key per day, enough to cover the day. */
+export const FMP_LATENCY_QUIET_DAY_CAP_PER_KEY = 80;
 /** house-latest + senate-latest per successful FMP probe fetch. */
 export const FMP_LATENCY_CALLS_PER_RUN = 2;
 /** Floor spacing even when budget is flush (avoid hammering free tier). */
@@ -651,11 +657,14 @@ function fmpLatencyPollSource(slot: FmpLatencyKeySlot): string {
   return `fmp-disclosure-latency-key${slot}`;
 }
 
-async function fmpLatencyDailyCap(env: Env): Promise<number> {
+async function fmpLatencyDailyCap(env: Env, now: Date = new Date()): Promise<number> {
   const envx = env as EnvWithWatch;
   const live = (await resolveSecret(env, 'FMP_LATENCY_DAILY_CAP')).value ?? envx.FMP_LATENCY_DAILY_CAP;
   const n = parseInt(live || '', 10);
-  return Number.isFinite(n) && n > 0 ? Math.min(n, 250) : FMP_LATENCY_DAILY_CAP_PER_KEY;
+  const ceiling = isUsMarketTradingDay(now)
+    ? FMP_LATENCY_DAILY_CAP_PER_KEY
+    : FMP_LATENCY_QUIET_DAY_CAP_PER_KEY;
+  return Number.isFinite(n) && n > 0 ? Math.min(n, ceiling) : ceiling;
 }
 
 export async function getFmpLatencyUsed(env: Env, slot: FmpLatencyKeySlot, now = new Date()): Promise<number> {
@@ -874,13 +883,19 @@ export function fmpLatencyIntervalSec(
 ): number {
   if (remainingCalls < callsPerRun) return FMP_LATENCY_MAX_INTERVAL_SEC;
   const runsLeft = Math.max(1, Math.floor(remainingCalls / callsPerRun));
-  return budgetedProbeIntervalSec({
+  const interval = budgetedProbeIntervalSec({
     now,
     remainingRuns: runsLeft,
     minIntervalSec: FMP_LATENCY_MIN_INTERVAL_SEC,
     maxIntervalSec: FMP_LATENCY_MAX_INTERVAL_SEC,
     schedule,
   });
+  if (isUsMarketTradingDay(now)) return interval;
+  // Quiet days have a smaller budget. Spread it evenly instead of spending it
+  // early, while keeping observations within the one-hour health threshold.
+  const endUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  const uniform = Math.round(Math.max(60, (endUtc - now.getTime()) / 1000) / runsLeft);
+  return Math.max(interval, Math.min(uniform, 50 * 60));
 }
 
 /**
@@ -1209,12 +1224,36 @@ export async function selectFmpLatencyKey(
   now: Date = new Date(),
   opts: { force?: boolean; schedule?: ProbeScheduleConfig; peek?: boolean } = {},
 ): Promise<FmpLatencyKeySelection | null> {
-  const cap = await fmpLatencyDailyCap(env);
+  const cap = await fmpLatencyDailyCap(env, now);
   const schedule = opts.schedule ?? latencyScheduleConfig(env);
   const candidates: FmpLatencyKeySelection[] = [];
 
   const primary = await resolveFmpLatencyKeyMaterial(env, '1');
   const slots: FmpLatencyKeySlot[] = ['1', '2'];
+
+  // Both keys fetch the same latest disclosures. Pace them as one fleet so the
+  // second key does not repeat the first key's probe a few minutes later.
+  if (!opts.force) {
+    let usable = 0;
+    let fleetRemaining = 0;
+    let latest: number | null = null;
+    for (const slot of slots) {
+      const material = slot === '1' ? primary : await resolveFmpLatencyKeyMaterial(env, slot, primary?.apiKey ?? null);
+      if (!material) continue;
+      const last = await getLastPollAt(env, fmpLatencyPollSource(slot));
+      if (last && (latest === null || last.getTime() > latest)) latest = last.getTime();
+      const remaining = Math.max(0, cap - await getFmpLatencyUsed(env, slot, now));
+      if (remaining < FMP_LATENCY_CALLS_PER_RUN) continue;
+      if (await isFmpSlotHttp429(env, slot, now)) continue;
+      usable++;
+      fleetRemaining += remaining;
+    }
+    if (usable > 1 && latest !== null && now.getTime() >= latest) {
+      const intervalSec = fmpLatencyIntervalSec(now, fleetRemaining, FMP_LATENCY_CALLS_PER_RUN, schedule);
+      if (now.getTime() - latest < intervalSec * 1000) return null;
+    }
+  }
+
   for (const slot of slots) {
     const material =
       slot === '1' ? primary : await resolveFmpLatencyKeyMaterial(env, '2', primary?.apiKey ?? null);
@@ -1313,7 +1352,7 @@ export async function getFmpLatencyFleetRemaining(env: Env, now: Date = new Date
   rapidapiCap: number | null;
   totalRemaining: number;
 }> {
-  const capPerKey = await fmpLatencyDailyCap(env);
+  const capPerKey = await fmpLatencyDailyCap(env, now);
   let freeRemaining = 0;
   let freeCap = 0;
   let keysConfigured = 0;
