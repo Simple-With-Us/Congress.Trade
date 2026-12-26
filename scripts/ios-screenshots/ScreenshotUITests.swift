@@ -1,8 +1,11 @@
 import XCTest
 
 /// App Store screenshot capture.  Runs only from the ios-screenshots workflow.
-/// Writes PNGs to $SHOT_DIR (passed as TEST_RUNNER_SHOT_DIR) and also attaches
-/// them to the result bundle.  The paywall relies on the StoreKit test config
+/// Writes PNGs to $SHOT_DIR and also attaches them to the result bundle.
+/// run.sh passes the values to xcodebuild as TEST_RUNNER_SHOT_DIR /
+/// TEST_RUNNER_SHOT_PREFIX; xcodebuild forwards them to the test runner with
+/// the TEST_RUNNER_ prefix stripped, so this process sees SHOT_DIR /
+/// SHOT_PREFIX.  The paywall relies on the StoreKit test config
 /// in Shots.storekit (monthly 8.99, annual 79.99, 1-week free trial).
 final class ScreenshotUITests: XCTestCase {
     private var app: XCUIApplication!
@@ -18,8 +21,11 @@ final class ScreenshotUITests: XCTestCase {
         sleep(2)
         let image = XCUIScreen.main.screenshot()
         let env = ProcessInfo.processInfo.environment
-        let dir = env["TEST_RUNNER_SHOT_DIR"] ?? NSTemporaryDirectory()
-        let prefix = env["TEST_RUNNER_SHOT_PREFIX"] ?? "device"
+        // xcodebuild strips the TEST_RUNNER_ prefix when forwarding the
+        // variables to the test runner; the unstripped names are kept as a
+        // fallback for any invocation that sets them directly.
+        let dir = env["SHOT_DIR"] ?? env["TEST_RUNNER_SHOT_DIR"] ?? NSTemporaryDirectory()
+        let prefix = env["SHOT_PREFIX"] ?? env["TEST_RUNNER_SHOT_PREFIX"] ?? "device"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let path = (dir as NSString).appendingPathComponent("\(prefix)_\(name).png")
         try? image.pngRepresentation.write(to: URL(fileURLWithPath: path))
