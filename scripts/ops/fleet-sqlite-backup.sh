@@ -242,6 +242,35 @@ backup_one() {
       return 0
     fi
   fi
+  # Measure the filesystem that actually holds the backup directory.
+  # Refuse before writing and preserve every existing backup.
+  local backup_space available_bytes required_bytes
+  if ! backup_space="$(python3 - "$(resolve_fs_path "$src")" "$(resolve_fs_path "$dest_dir")" <<'PY'
+import os, sys
+src, dest = sys.argv[1:]
+size = os.path.getsize(src)
+# Reserve 10% plus 2 GiB for growth, compression, and other writers.
+required = size + size // 10 + 2 * 1024**3
+fs = os.statvfs(dest)
+print(fs.f_bavail * fs.f_frsize, required)
+PY
+)"; then
+    echo "[fleet-backup] FAIL $name could not measure free space for $dest_dir" >&2
+    fleet_backup_alert "$name backup not started: could not measure free space for $dest_dir"
+    return 1
+  fi
+  read -r available_bytes required_bytes <<< "$backup_space"
+  if [[ ! "$available_bytes" =~ ^[0-9]+$ || ! "$required_bytes" =~ ^[0-9]+$ ]]; then
+    echo "[fleet-backup] FAIL $name invalid free-space measurement for $dest_dir" >&2
+    fleet_backup_alert "$name backup not started: invalid free-space measurement for $dest_dir"
+    return 1
+  fi
+  if (( available_bytes < required_bytes )); then
+    echo "[fleet-backup] FAIL $name insufficient disk space: available=${available_bytes} bytes required=${required_bytes} bytes" >&2
+    fleet_backup_alert "$name backup not started: insufficient disk space (available=${available_bytes} bytes, required=${required_bytes} bytes)"
+    return 1
+  fi
+
   local dest="$dest_dir/${name}-${STAMP}.db"
   if command -v sqlite3 >/dev/null 2>&1; then
     if ! sqlite_backup_with_timeout "$src" "$dest"; then
