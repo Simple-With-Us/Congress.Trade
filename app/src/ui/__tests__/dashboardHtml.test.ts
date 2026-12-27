@@ -5173,17 +5173,17 @@ describe('MONET web punch list 2 (LANE W1)', () => {
     expect(DASHBOARD_SOURCE).not.toContain('<option value="">Any $</option>');
   });
 
-  it('#12 uses "  |  " (two spaces + pipe) for feed table separators; cards use the iOS middle-dot line', () => {
-    // Desktop table cells keep the owner-approved pipe pairing.
-    expect(DASHBOARD_SOURCE).toContain("(r.st ? '<span class=\"muted\">  |  ' + esc(r.st) + '</span>' : '')");
+  it('#12 uses a middle dot for member/state and keeps the other table and card separators', () => {
+    // Member/state uses a tight middle dot. Desktop ticker and tier keep their pipe pairing.
+    expect(DASHBOARD_SOURCE).toContain("(r.st ? '<span class=\"muted\"> · ' + esc(r.st) + '</span>' : '')");
     expect(DASHBOARD_SOURCE).toContain("esc((r.ticker ? r.ticker + '  |  ' : '') + (nm || ''))");
     expect(DASHBOARD_SOURCE).toContain("esc(tier.title + '  |  ' + text)");
     // Mobile cards follow iOS TradeCard: "Chamber · Name · D-ST".
     expect(DASHBOARD_SOURCE).toContain("bits.join('<span class=\"fc-sep\">  ·  </span>')");
   });
 
-  it('#14 uses "  |  " (two spaces + pipe) for drawer separators (ticker/company, stats row, Market Cap)', () => {
-    // The old middle-dot is gone from every ticker/company pairing inside drawers.
+  it('#14 keeps the title pipe and uses the shared separators for metadata', () => {
+    // The ticker/company title is the explicit pipe exception.
     expect(DASHBOARD_SOURCE).not.toContain('<span class="dot-sep">·</span>');
     expect(DASHBOARD_SOURCE).toContain(".drawer-title-line .dot-sep { margin: 0 6px; opacity: .5; font-weight: 400; }");
     // drawerCompanyTitle (ticker drawer's own "TKR | Company" title).
@@ -5191,10 +5191,11 @@ describe('MONET web punch list 2 (LANE W1)', () => {
     // openTrade's identity card keeps the pairing in its hover title (the
     // duplicate "in TKR | Company" hero line is gone — see the identity test).
     expect(DASHBOARD_SOURCE).toContain("esc((displayTicker ? displayTicker + '  |  ' : '') + assetLabel)");
-    // Ticker drawer stats row: "N trades  |  N politicians  |  ~$X approx. volume".
-    expect(DASHBOARD_SOURCE).toContain("fmtCount(s.totalTrades || 0) + ' trades  |  ' + fmtCount(s.memberCount || 0) + ' politicians  |  ' + estUsd(s.estVolumeUsd) + ' approx. volume  |  '");
-    // Market Cap: "Mega  |  ~$4.8t".
-    expect(DASHBOARD_SOURCE).toContain("(ref.marketCap != null ? (ref.marketCapBucket ? '  |  ' : '') + estUsd(ref.marketCap) : '')");
+    // Stick ticker stats bullets to the preceding value at narrow widths.
+    // Market-cap metadata keeps the shared wide separator.
+    expect(DASHBOARD_SOURCE).toContain("var DRAWER_STAT_SEP = '\\u00a0\\u00a0• ';");
+    expect(DASHBOARD_SOURCE).toContain("fmtCount(s.totalTrades || 0) + ' trades' + DRAWER_STAT_SEP + fmtCount(s.memberCount || 0) + ' politicians' + DRAWER_STAT_SEP + estUsd(s.estVolumeUsd) + ' approx. volume' + DRAWER_STAT_SEP");
+    expect(DASHBOARD_SOURCE).toContain("(ref.marketCap != null ? (ref.marketCapBucket ? SEP_DOT : '') + estUsd(ref.marketCap) : '')");
   });
 });
 
@@ -5882,7 +5883,7 @@ describe('web blocking defects (audited)', () => {
     // Politician drawer follows the shared window/chamber/party/side chips.
     expect(DASHBOARD_SOURCE).toContain("'member/' + encodeURIComponent(filerId) + '?' + trParams()");
     // Asset drawer subtitle carries the same window as its KPI section.
-    expect(DASHBOARD_SOURCE).toContain("' approx. volume  |  ' + esc(tickerWindowLabel)");
+    expect(DASHBOARD_SOURCE).toContain("' approx. volume' + DRAWER_STAT_SEP + esc(tickerWindowLabel)");
     // Company drawer + Trends card: executive is in the default corpus, so
     // "Congressional" / "Congress Is Trading" would mislabel the numbers.
     expect(DASHBOARD_SOURCE).toContain('<h3>Activity (\' + esc(tickerWindowLabel) + \')</h3>');
