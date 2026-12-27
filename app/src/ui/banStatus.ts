@@ -56,7 +56,7 @@ export const STOCK_BAN_STATUS: StockBanStatus = {
     },
     {
       date: 'December 17, 2026',
-      text: 'Sens. Mark Kelly and Jon Ossoff introduced the Restore Trust in Government Act, a stricter alternative that would bar covered officials and their families from owning individual stocks and cryptocurrency, not just buying them, and would require current officials to divest within 180 days of enactment.&#160; It has not advanced.&#160; A House companion, H.R. 6731, was introduced by Rep. Seth Magaziner.',
+      text: 'Sens. Mark Kelly and Jon Ossoff introduced the Restore Trust in Government Act, a stricter alternative that would bar covered officials and their families from owning individual stocks and cryptocurrency, not just buying them, and would require current officials to divest within 180 days of enactment.&#160; It has not advanced.&#160; It mirrors a House effort led by Reps. Seth Magaziner and Pramila Jayapal.',
     },
     {
       date: 'January 3, 2027',
