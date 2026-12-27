@@ -34,7 +34,6 @@
 		D10A2276A5D67E5847C43234 /* PushNotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEB7983B4D6A95CF77BCA369 /* PushNotificationManager.swift */; };
 		D12A8305D3948943ED8D3B33 /* AppleIAP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E81C8753B4AE9ECBAFADD52 /* AppleIAP.swift */; };
 		DB4A9A138AEC40157B8DDE3F /* KeychainTokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCABF812047DBA489A1CEE3B /* KeychainTokenStore.swift */; };
-		DE6C69EB41A053D93631BBAB /* EagleSplashView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1939539E64C47D229BA5B405 /* EagleSplashView.swift */; };
 		E10C86050E64AF4C74F95F8F /* PremiumSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9A917373D55B3A8D9D05CDB /* PremiumSheet.swift */; };
 		E4A9BCCA0D7B029E6BE92CC5 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 4F5EE103A6EDDC2AD3034435 /* PrivacyInfo.xcprivacy */; };
 		E9A8D71944BCB023B677EE5F /* SeeAllTradesHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF3DF9988CC13699D08F373 /* SeeAllTradesHandoff.swift */; };
@@ -78,7 +77,6 @@
 		000EC5BF9DE684A3C1BBB545 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		174A07BA61795B86BDB4680A /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		180D3FC66744FB8E539F2705 /* CongressTradeTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CongressTradeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		1939539E64C47D229BA5B405 /* EagleSplashView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EagleSplashView.swift; sourceTree = "<group>"; };
 		35DCB2F2A6141B54963BA496 /* CongressTradeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CongressTradeStore.swift; sourceTree = "<group>"; };
 		360554287E6E7484CA8008A0 /* PoliticianDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoliticianDetailView.swift; sourceTree = "<group>"; };
 		39E422DDE36A2C9EFCD398C7 /* PeopleDirectoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleDirectoryView.swift; sourceTree = "<group>"; };
@@ -213,7 +211,6 @@
 			isa = PBXGroup;
 			children = (
 				56FDA85A80BDE2C431CB66F1 /* Components.swift */,
-				1939539E64C47D229BA5B405 /* EagleSplashView.swift */,
 				9BF3DF9988CC13699D08F373 /* SeeAllTradesHandoff.swift */,
 			);
 			path = Components;
@@ -426,7 +423,6 @@
 				738FAC60250C3EB18E87F7C4 /* Components.swift in Sources */,
 				4308206D9F2A7BBBD5C5AA01 /* CongressTradeStore.swift in Sources */,
 				509D089DD61840203B631B02 /* DeliveryView.swift in Sources */,
-				DE6C69EB41A053D93631BBAB /* EagleSplashView.swift in Sources */,
 				CD273680DB1772B12DB9F3BC /* FeedDashboardView.swift in Sources */,
 				DB4A9A138AEC40157B8DDE3F /* KeychainTokenStore.swift in Sources */,
 				4DAA09F7FD517568DBC9918C /* ManageSubscription.swift in Sources */,
