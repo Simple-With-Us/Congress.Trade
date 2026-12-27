@@ -126,6 +126,11 @@ const FIXED_EVENTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'target-parked-overflow-notify',
     'webhook-terminal-notify',
   ]),
+  extraction: new Set([
+    'budget-alert-send',
+    'provider-substitution-audit',
+    'terminal-review-update',
+  ]),
   'filing-fetcher': new Set([
     'agreement-wall-retry-body-cancel',
     'error-response-body-cancel',
