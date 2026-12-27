@@ -8,6 +8,7 @@ import { z } from 'zod';
 import type { Env } from '../shared/types.ts';
 import { get } from '../shared/db.ts';
 import { easternDateString, lastTradingDay } from './service.ts';
+import { resolveUsMarketPriceDate } from '../shared/usMarketPriceDate.ts';
 import { isCurrentPriceFresh } from './staleness.ts';
 import {
   ST_PEER_PRICE_TAIL_STALL_MAX_PENDING,
@@ -337,7 +338,7 @@ export async function readPeerPricePending(env: Env, now = new Date()): Promise<
       env.DB,
       'SELECT MAX(latest_price_date) AS d FROM securities_ref',
     );
-    const corpus = row?.d && row.d.length >= 10 ? row.d.slice(0, 10) : null;
+    const corpus = await resolveUsMarketPriceDate(env.DB, row?.d);
     const freshThrough = lastTradingDay(now);
     const params = stPeerPricePendingBindParams(now);
     const pending = await get<{ n: number }>(

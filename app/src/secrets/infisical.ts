@@ -82,6 +82,11 @@ const loginResponseSchema = z.object({
 }).refine((body) => Boolean(body.accessToken || body.token));
 
 const cache = new Map<string, CacheEntry>();
+const inflightRefreshes = new Map<string, {
+  promise: Promise<SecretResolverStatus>;
+  signal?: AbortSignal;
+}>();
+const oversizedCacheWarnings = new Set<string>();
 
 function cleanBaseUrl(raw: string | undefined): string {
   return (raw || DEFAULT_BASE_URL).replace(/\/+$/, '');
@@ -392,6 +397,7 @@ async function decryptData(encryptedStr: string, secretString: string): Promise<
 async function invalidateSecretCache(env: Env): Promise<void> {
   const key = cacheKey(env);
   cache.delete(key);
+  inflightRefreshes.delete(key);
   const kvSecret = kvCacheSecret(env);
   if (env.CONFIG_KV && kvSecret) {
     try {
@@ -493,9 +499,70 @@ export interface RefreshSecretsOptions {
   signal?: AbortSignal;
 }
 
+function waitForSecretRefresh(
+  promise: Promise<SecretResolverStatus>,
+  signal?: AbortSignal,
+): Promise<SecretResolverStatus> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
+ * Coalesce concurrent non-forced refreshes. When the TTL expires, every lane
+ * resolving secrets used to start its own full Infisical read, multiplying
+ * requests and the usage-telemetry events queued for each one.
+ */
 export async function refreshSecrets(
   env: Env,
   options: RefreshSecretsOptions = {},
+): Promise<SecretResolverStatus> {
+  const key = cacheKey(env);
+  if (!options.force) {
+    const existing = cache.get(key);
+    if (existing && existing.expiresAt > Date.now()) return statusFromEntry(env, existing);
+    const pending = inflightRefreshes.get(key);
+    if (pending) {
+      const status = await waitForSecretRefresh(pending.promise, options.signal);
+      // The initiating caller may have been aborted. Other callers still need
+      // secrets, so one of them starts a replacement refresh.
+      if (pending.signal?.aborted) {
+        const current = cache.get(key);
+        if (current && current.expiresAt > Date.now() && current.errors.length === 0) {
+          return statusFromEntry(env, current);
+        }
+        return refreshSecrets(env, options);
+      }
+      return status;
+    }
+  }
+  const entry: { promise: Promise<SecretResolverStatus>; signal?: AbortSignal } = {
+    promise: Promise.resolve(null as unknown as SecretResolverStatus),
+    signal: options.signal,
+  };
+  entry.promise = refreshSecretsNow(env, options).finally(() => {
+    if (inflightRefreshes.get(key) === entry) inflightRefreshes.delete(key);
+  });
+  inflightRefreshes.set(key, entry);
+  return entry.promise;
+}
+
+async function refreshSecretsNow(
+  env: Env,
+  options: RefreshSecretsOptions,
 ): Promise<SecretResolverStatus> {
   const key = cacheKey(env);
   const ttlMs = cacheTtlSeconds(env) * 1000;
@@ -558,15 +625,19 @@ export async function refreshSecrets(
       const plaintext = JSON.stringify(entry);
       const encrypted = await encryptData(plaintext, kvSecret);
       if (encrypted.length > INFISICAL_KV_CACHE_MAX_BYTES) {
-        console.warn(
-          'infisical: skipping KV cache write (encrypted payload exceeds Deno KV limit)',
-          {
-            secretCount: Object.keys(values).length,
-            encryptedBytes: encrypted.length,
-            maxBytes: INFISICAL_KV_CACHE_MAX_BYTES,
-          },
-        );
+        if (!oversizedCacheWarnings.has(key)) {
+          oversizedCacheWarnings.add(key);
+          console.warn(
+            'infisical: skipping KV cache write (encrypted payload exceeds Deno KV limit)',
+            {
+              secretCount: Object.keys(values).length,
+              encryptedBytes: encrypted.length,
+              maxBytes: INFISICAL_KV_CACHE_MAX_BYTES,
+            },
+          );
+        }
       } else {
+        oversizedCacheWarnings.delete(key);
         const ttlSec = cacheTtlSeconds(env);
         await env.CONFIG_KV.put(kvKey, encrypted, { expirationTtl: ttlSec });
         const legacyKvKey = `infisical_secrets_cache:${legacyCacheKey(env)}`;

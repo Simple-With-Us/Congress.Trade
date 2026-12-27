@@ -11,7 +11,7 @@
  *   itself.
  */
 import { all, run } from '../shared/db.ts';
-import { PRICE_UNAVAILABLE_TERMINAL, parseTerminalReason } from '../prices/service.ts';
+import { PRICE_UNAVAILABLE_NOT_COVERED, PRICE_UNAVAILABLE_TERMINAL, parseTerminalReason } from '../prices/service.ts';
 import { z } from 'zod';
 import type { Env } from '../shared/types.ts';
 
@@ -112,6 +112,33 @@ export async function resetTerminalPeerPrices(
               price_unavailable_reason = NULL,
               price_checked_at = NULL
         WHERE price_unavailable = ${PRICE_UNAVAILABLE_TERMINAL}
+          AND ticker IN (${slice.map(() => '?').join(',')})`,
+      slice,
+    );
+    reset += Number(res?.meta?.changes ?? 0);
+  }
+  return { requested: unique.length, reset };
+}
+
+/**
+ * Stage-4 (not covered) -> stage 0 for the named tickers, so wrongly swept
+ * tickers re-enter the pending set on the next refresh.
+ */
+export async function resetNotCoveredPeerPrices(
+  env: Pick<Env, 'DB'>,
+  tickers: string[],
+): Promise<{ requested: number; reset: number }> {
+  const unique = [...new Set(tickers)];
+  let reset = 0;
+  for (let i = 0; i < unique.length; i += 100) {
+    const slice = unique.slice(i, i + 100);
+    const res = await run(
+      env.DB,
+      `UPDATE securities_ref
+          SET price_unavailable = 0,
+              price_unavailable_reason = NULL,
+              price_checked_at = NULL
+        WHERE price_unavailable = ${PRICE_UNAVAILABLE_NOT_COVERED}
           AND ticker IN (${slice.map(() => '?').join(',')})`,
       slice,
     );

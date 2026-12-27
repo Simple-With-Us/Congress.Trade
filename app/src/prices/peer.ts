@@ -201,7 +201,7 @@ export function buildPeerPriceClient(
       }, { service: 'market-prices', operation, dynamicTarget: 'peer-app' }, fetchImpl);
       if (res.status === 404) return [];
       if (!res.ok) {
-        if (strict && res.status === 502) {
+        if (strict && (res.status === 409 || res.status === 502)) {
           const staleCloses = await tryReadPeerStale502Closes(res);
           if (staleCloses !== undefined) {
             throw new PeerStaleResponseError(descending(staleCloses));

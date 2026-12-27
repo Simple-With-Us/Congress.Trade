@@ -477,6 +477,10 @@ final class CongressTradeAPIClient {
         try await analyticsGet("party-split", query: makeQueryItems(window: window, party: party, chamber: chamber, type: type))
     }
 
+    func sectorBreakdown(window: String, party: String? = nil, chamber: String? = nil, type: String? = nil) async throws -> SectorBreakdownResponse {
+        try await analyticsGet("sector-breakdown", query: makeQueryItems(window: window, party: party, chamber: chamber, type: type))
+    }
+
     func filingLag(window: String, party: String? = nil, chamber: String? = nil, type: String? = nil) async throws -> FilingLagResponse {
         try await analyticsGet("filing-lag", query: makeQueryItems(window: window, party: party, chamber: chamber, type: type))
     }

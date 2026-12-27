@@ -400,8 +400,10 @@ export function createDenoHouseGridReader(readerOptions: HouseGridReaderOptions 
                   psm: '6',
                   whitelist: null,
                 },
-                { x0: plan.xs[7] + dateInset, x1: plan.xs[8] - 2, psm: '7', whitelist: '0123456789/' },
-                { x0: plan.xs[8] + dateInset, x1: plan.xs[9] - 2, psm: '7', whitelist: '0123456789/' },
+                // The 20-rule checkbox PTR has no capital-gains column, so its
+                // date columns sit one rule earlier than on the schedule.
+                { x0: plan.xs[plan.kind === 'checkbox' ? 6 : 7] + dateInset, x1: plan.xs[plan.kind === 'checkbox' ? 7 : 8] - 2, psm: '7', whitelist: '0123456789/' },
+                { x0: plan.xs[plan.kind === 'checkbox' ? 7 : 8] + dateInset, x1: plan.xs[plan.kind === 'checkbox' ? 8 : 9] - 2, psm: '7', whitelist: '0123456789/' },
               ];
               for (const cell of cells) {
                 const id = jobId;

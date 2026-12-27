@@ -11,6 +11,7 @@
 
 import type { Env } from '../shared/types.ts';
 import { all, get } from '../shared/db.ts';
+import { resolveUsMarketPriceDate } from '../shared/usMarketPriceDate.ts';
 import { excludeCompetitorFixtureTransactionSql } from '../shared/competitorFixtures.ts';
 import { isCurrentPriceFresh } from './staleness.ts';
 import {
@@ -109,7 +110,7 @@ export async function markTerminalPeerPriceTickers(
          (SELECT COUNT(*) ${where}) AS n`,
       [cutoff],
     );
-    const corpusLatest = counted?.d && counted.d.length >= 10 ? counted.d.slice(0, 10) : null;
+    const corpusLatest = await resolveUsMarketPriceDate(env.DB, counted?.d);
     if (!isCurrentPriceFresh(corpusLatest, lastTradingDay(now))) {
       return { marked: 0, qualified: 0 };
     }

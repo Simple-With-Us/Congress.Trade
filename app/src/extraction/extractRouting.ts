@@ -23,11 +23,12 @@ import { isJunkAssetString } from './nameNormalizer.ts';
  * Both ends are anchored so "Mega Corp Holdings Inc" and "Exxon Mobil Corp"
  * stay live trades.  A spelling list loses the next OCR reading.
  */
+// "cop" is "corp" with the r dropped by OCR (H-2026-9116449).
 const HOUSE_SAMPLE_SQUASHED_RE =
-  /^(?:ex[a-z]{0,10})?(?:manufactur[a-z]{0,8}|mfg|mega|meg)corp(?:commonstock)?$/;
+  /^(?:ex[a-z]{0,10})?(?:manufactur[a-z]{0,8}|mfg|mega|meg)co(?:rp|p)(?:common(?:stock)?)?$/;
 
 /** Exact printed example dates.  Not every day in 2012 or 2020. */
-const HOUSE_SAMPLE_ISO_DATES = new Set(['2012-08-14', '2020-02-05', '2020-05-02']);
+const HOUSE_SAMPLE_ISO_DATES = new Set(['2012-08-14', '2020-02-05', '2020-05-02', '2024-02-05', '2024-03-07']);
 
 function squashPtrAssetLetters(text: string): string {
   return text.toLowerCase().replace(/[^a-z]/g, '');
@@ -42,7 +43,7 @@ export function looksLikePtrFormSampleDate(txDate: string | null | undefined): b
   if (!txDate?.trim()) return false;
   const iso = txDate.trim();
   if (HOUSE_SAMPLE_ISO_DATES.has(iso)) return true;
-  return /\b(?:8\/14\/12|08\/14\/2012|0?2\/0?5\/20|0?5\/0?2\/20)\b/.test(txDate);
+  return /\b(?:8\/14\/12|08\/14\/2012|0?2\/0?5\/20|0?5\/0?2\/20|0?2\/0?5\/24|0?3\/0?7\/24)\b/.test(txDate);
 }
 
 /**
@@ -54,7 +55,8 @@ export function looksLikePtrFormSampleDate(txDate: string | null | undefined): b
 function stripHouseSampleAffixes(text: string): string {
   let value = text.trim();
   for (let i = 0; i < 2; i++) {
-    const next = value.replace(/^(?:(?:\((?:sp|dc|jt|self)\))|(?:(?:sp|dc|jt|self)\b))[\s:.-]*/i, '');
+    // "wt" is the owner code JT misread on handwritten scans (H-2026-9116449).
+    const next = value.replace(/^(?:(?:\((?:sp|dc|jt|wt|self)\))|(?:(?:sp|dc|jt|wt|self)\b))[\s:|.-]*/i, '');
     if (next === value) break;
     value = next.trim();
   }
@@ -209,6 +211,46 @@ export function looksLikePlausibleTradeTable(text: string): boolean {
 }
 
 /**
+ * The page title "Periodic Transaction Report" as OCR garbles it on scans, e.g.
+ * "Porlodi Tr sati Rp rt" (H-2026-9116446 page 2). Needs a report-like word plus
+ * a periodic-like or transaction-like word, so a security named "... Report" stays.
+ */
+export function looksLikeGarbledPtrTitle(assetName: string | null | undefined): boolean {
+  if (!assetName?.trim()) return false;
+  const words = assetName.toLowerCase().match(/[a-z]+/g) ?? [];
+  const letters = words.join('');
+  if (!letters || letters.length > 45) return false;
+  const near = (word: string, target: string) => {
+    if (Math.abs(word.length - target.length) > 1) return false;
+    let i = 0;
+    let j = 0;
+    let edits = 0;
+    while (i < word.length && j < target.length) {
+      if (word[i] === target[j]) {
+        i += 1;
+        j += 1;
+        continue;
+      }
+      edits += 1;
+      if (edits > 1) return false;
+      if (word.length > target.length) i += 1;
+      else if (word.length < target.length) j += 1;
+      else {
+        i += 1;
+        j += 1;
+      }
+    }
+    return edits + (word.length - i) + (target.length - j) <= 1;
+  };
+  const hasReport = /rpt|rprt|r[e]?p[o0]?rt/.test(letters) || words.some((w) => near(w, 'report'));
+  const hasPeriodic = words.some((w) =>
+    /^(?:peri|porl|perl|prlod|perlod|periodl)/.test(w) || near(w, 'periodic')
+  ) || /p[eo]?r[il]?od/.test(letters);
+  const hasTransaction = /trans|tr[a-z]{0,3}s[a-z]?ti/.test(letters);
+  return hasReport && (hasPeriodic || hasTransaction);
+}
+
+/**
  * True when the "asset name" is PTR form chrome (letterhead / column headers),
  * not a tradeable security.  The OGE 278-T footnote "... Your Broker Acted As
  * Agent" leaks in as a row when a scanned page is OCR'd ("Tion Your Brokor
@@ -218,7 +260,8 @@ export function looksLikeHeaderContaminatedAsset(assetName: string | null): bool
   if (!assetName) return false;
   return /(?:\bClerk of the House of Representatives\b|\bLegislative Resource Center\b|\bB-?81 Cannon Building\b|\bCannon Building\b|\bID Owner Asset Transaction Type\b|\bTransaction Type Date Notification Date Amount\b|\bPeriodic Transaction Report\b|Name:\s*Hon\.|Status:\s*Member|State\/District:|\bMember of the U\.?S\.?\s+House\b|\bOfficer or Employee\b|\bOffice Telephone\b|\bEmploying Off(?:ice)?\b|\bunreadable asset\b|HOUSE OF\s+REP|\bCfficar\b|\bDiotict\b|Use oSucem|I certify that|Signature of Reporting|\bFULL ASSET NAME\b|^\s*pro[a-z]{0,4}\s+(?:\w{1,2}\s+)?full\b.{0,30}?(?:symb\w{0,3}|ymbol)\s*\w?\s*$|\bif you answered\b|\bfiled in error\b|\bpreviously and erroneously filed\b|\bplease contact\b|\bChief of Staff\b|\bServing the .+ Valley\b|\bbro[a-z]{1,4}r\s+acted\s+as\b)/i.test(
     assetName,
-  ) || looksLikePtrFormSampleAsset(assetName);
+  ) || looksLikePtrFormSampleAsset(assetName) || looksLikeGarbledPtrTitle(assetName)
+    || /^(?:yes|no)$/i.test(assetName.trim());
 }
 
 /**

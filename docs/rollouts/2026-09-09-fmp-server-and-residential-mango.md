@@ -36,7 +36,7 @@
    └──────────────────────────────────────────────┘
 ```
 
-The Mango device is the only residential-IP bounce target in the fleet.  No Mac scout, no Mac relay, no `RESIDENTIAL_PROXY_URL=http://100.113.106.39:3128` (that was the now-retired Tailscale IP of the Mac).
+The Mango device is the only residential-IP bounce target in the fleet.  No Mac scout, no Mac relay, no `RESIDENTIAL_PROXY_URL=http://<the Mac's private-network address>:3128` (that was the now-retired Tailscale IP of the Mac).
 
 ## Why the proxy default matters
 

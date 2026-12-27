@@ -54,7 +54,7 @@ clients/ios/
 │       ├── Delivery/                   # Delivery settings
 │       ├── Status/                     # Settings + Premium sheet
 │       ├── TrendsView.swift            # Trends (decode must fail-soft)
-│       └── Components/                 # Shared chrome, eagle splash
+│       └── Components/                 # Shared chrome
 └── CongressTradeTests/
 ```
 

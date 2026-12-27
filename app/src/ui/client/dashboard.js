@@ -987,7 +987,7 @@ function isAuthError(e) { return !!(e && e.isAuth); }
 function memberCellHtml(r) {
   var nameClass = (r.member || '').length > 28 ? 'fit-xs' : (r.member || '').length > 22 ? 'fit-sm' : '';
   return '<div class="member-cell">' + memberAvatarHtml(r.member, r.photoUrl, r.party || r.partyBucket, true) +
-    '<div class="' + nameClass + '" title="' + esc(r.member) + '">' + esc(fmtName(r.member)) + (r.st ? '<span class="muted">  |  ' + esc(r.st) + '</span>' : '') + '</div>' +
+    '<div class="' + nameClass + '" title="' + esc(r.member) + '">' + esc(fmtName(r.member)) + (r.st ? '<span class="muted"> · ' + esc(r.st) + '</span>' : '') + '</div>' +
     ownerBadgeHtml(r.owner) + '</div>';
 }
 /* Owner punch list #16: a minority of filings report the bare, unhelpful
@@ -2379,6 +2379,13 @@ function restoreFiltersFromUrl() {
         }
       });
     }
+    var dch = sp.get('dch');
+    if (dch && el('peopleChamber')) {
+      var chSel = el('peopleChamber');
+      for (var ci = 0; ci < chSel.options.length; ci++) {
+        if (chSel.options[ci].value === dch) { chSel.value = dch; break; }
+      }
+    }
     var dmode = sp.get('dmode') || sp.get('mode');
     if (dmode === 'assets' || dmode === 'people') {
       if (typeof setDirectoryMode === 'function') setDirectoryMode(dmode);
@@ -2387,6 +2394,25 @@ function restoreFiltersFromUrl() {
     if (dq && el('peopleQ')) {
       el('peopleQ').value = dq;
       if (typeof filterDirectory === 'function') filterDirectory();
+    }
+    var dsort = sp.get('dsort');
+    if (dsort) {
+      var dparts = String(dsort).split(':');
+      var dkey = dparts[0];
+      var ddir = dparts[1] === '1' ? 1 : (dparts[1] === '-1' ? -1 : 0);
+      var validSortKeys = DIRECTORY_MODE === 'assets'
+        ? ['name', 'type', 'trades', 'members']
+        : ['name', 'chamber', 'party', 'state', 'trades'];
+      if (ddir && validSortKeys.indexOf(dkey) >= 0) {
+        var sortTarget = DIRECTORY_MODE === 'assets' ? ASSETS_SORT : PEOPLE_SORT;
+        sortTarget.key = dkey;
+        sortTarget.dir = ddir;
+        if (DIRECTORY_MODE === 'assets') {
+          if (typeof filterAssetsDirectory === 'function') filterAssetsDirectory();
+        } else if (typeof filterPeopleDirectory === 'function') {
+          filterPeopleDirectory();
+        }
+      }
     }
   } catch (e) {}
 }
@@ -7440,6 +7466,7 @@ function sortPeopleDirectory(key) {
     PEOPLE_SORT.key = key;
     PEOPLE_SORT.dir = key === 'trades' ? -1 : 1;
   }
+  syncDirectoryUrl();
   if (PEOPLE_CACHE && PEOPLE_CACHE.members) renderPeopleDirectory(PEOPLE_CACHE.members);
   else loadPeopleDirectory();
 }
@@ -7569,6 +7596,7 @@ function dirPartyLetter(p) {
   return s ? s.charAt(0).toUpperCase() : '';
 }
 function filterPeopleDirectory() {
+  syncDirectoryUrl();
   if (!PEOPLE_CACHE || !PEOPLE_CACHE.members) {
     loadPeopleDirectory();
     return;
@@ -7590,6 +7618,14 @@ function syncDirectoryUrl() {
     else u.searchParams.delete('dmode');
     if (q) u.searchParams.set('dq', q);
     else u.searchParams.delete('dq');
+    var chEl = el('peopleChamber');
+    var ch = chEl ? String(chEl.value || '') : '';
+    if (ch) u.searchParams.set('dch', ch);
+    else u.searchParams.delete('dch');
+    var activeSort = DIRECTORY_MODE === 'assets' ? ASSETS_SORT : PEOPLE_SORT;
+    var sortIsDefault = activeSort.key === 'trades' && activeSort.dir === -1;
+    if (!sortIsDefault) u.searchParams.set('dsort', activeSort.key + ':' + activeSort.dir);
+    else u.searchParams.delete('dsort');
     window.history.replaceState({}, '', u.pathname + u.search + u.hash);
   } catch (e) {}
 }
@@ -7681,6 +7717,7 @@ function sortAssetsDirectory(key) {
     ASSETS_SORT.key = key;
     ASSETS_SORT.dir = (key === 'trades' || key === 'members') ? -1 : 1;
   }
+  syncDirectoryUrl();
   if (ASSETS_CACHE && ASSETS_CACHE.assets) renderAssetsDirectory(ASSETS_CACHE.assets);
   else loadAssetsDirectory();
 }
@@ -8255,6 +8292,8 @@ function setPricingProof() {
    of the previous line.  The " / " inside a buys/sells pair keeps its two
    NBSPs, so the pair reads tighter than the gaps between stats. */
 var SEP_DOT = '\u00a0\u00a0 •\u00a0\u00a0\u00a0';
+// Let a narrow drawer break after a stats bullet, not before it.
+var DRAWER_STAT_SEP = '\u00a0\u00a0• ';
 /* "total volume ~$X" for the top-right of a flow row (items are HTML). */
 function totalVolumeHtml(n) { return '<span class="fval-k">total volume</span> ' + estUsd(n); }
 /* Stats line under a flow bar: each stat is its own flex item and the free
@@ -9038,7 +9077,7 @@ function companySectionHtml(ref) {
     return '<div class="def-item"><span class="def-k">' + esc(label) + '</span><span class="def-v">' + val + '</span></div>';
   }
   var mcap = (ref.marketCapBucket ? esc(ownerLabel(ref.marketCapBucket)) : '') +
-    (ref.marketCap != null ? (ref.marketCapBucket ? '  |  ' : '') + estUsd(ref.marketCap) : '');
+    (ref.marketCap != null ? (ref.marketCapBucket ? SEP_DOT : '') + estUsd(ref.marketCap) : '');
   var html =
     item('Sector', ref.sector ? esc(ref.sector) : '') +
     item('Industry', ref.industry ? esc(ref.industry) : '') +
@@ -9173,7 +9212,7 @@ function openAsset(ticker) {
       drawerCompanyTitle(d.ticker, companyName || d.ticker) +
 	      // These come from the windowed stats block, same as the KPI strip below —
 	      // name the window here too so the subtitle is not read as an all-time total.
-	      '<p class="dsub">' + fmtCount(s.totalTrades || 0) + ' trades  |  ' + fmtCount(s.memberCount || 0) + ' politicians  |  ' + estUsd(s.estVolumeUsd) + ' approx. volume  |  ' + esc(tickerWindowLabel) + '</p>' +
+	      '<p class="dsub">' + fmtCount(s.totalTrades || 0) + ' trades' + DRAWER_STAT_SEP + fmtCount(s.memberCount || 0) + ' politicians' + DRAWER_STAT_SEP + estUsd(s.estVolumeUsd) + ' approx. volume' + DRAWER_STAT_SEP + esc(tickerWindowLabel) + '</p>' +
       '<div class="drawer-section first"><h3>Company</h3>' + companySectionHtml(d.ref) + '</div>' +
       '<div class="drawer-section"><h3>Activity (' + esc(tickerWindowLabel) + ')</h3><div class="grid-cards">' +
 	        kpi('Trades', s.totalTrades || 0) + kpi('Politicians', s.memberCount || 0) + kpiInfo('Approx. Volume', estUsd(s.estVolumeUsd), EST_VOLUME_TIP, null, optionFootnote(s.optionCount)) +
@@ -10339,6 +10378,10 @@ function showView(name, scrollId) {
 }
 document.querySelectorAll('nav.tabs a').forEach(function (b) {
   b.onclick = function (e) {
+    // CT-1619: a modified click (Ctrl/Cmd/Shift/Alt) or a middle click is the
+    // user asking the browser for a new tab or window.  Let the real href do
+    // that; only a plain primary click is intercepted for the SPA switch.
+    if (e && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button === 1 || e.button === 2)) return;
     // Tabs are real <a href="/?view=..."> now (SEOSOCIAL-02) so crawlers and
     // ctrl/cmd-click "open in new tab" work; preventDefault keeps the SPA
     // click-to-switch behaviour instead of a full navigation.

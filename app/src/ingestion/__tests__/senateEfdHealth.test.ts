@@ -115,6 +115,29 @@ describe('probeSenateEfdThroughProxy (CT-2416)', () => {
     expect(redirected).toMatchObject({ ok: true, state: 'ok', status: 303 });
   });
 
+  it('does not report ok on a 200 Akamai bot challenge page', async () => {
+    const challenge = '<html><body><div id="sec-if-cpt-container"><div class="behavioral-content">'
+      + '<div id="sec-bc-text-container">Please wait</div></div></div></body></html>';
+    const rec = await probeSenateEfdThroughProxy(PROXY, efdFetch(() => new Response(challenge, { status: 200 })), 1000);
+    expect(rec).toMatchObject({ ok: false, state: 'degraded', status: 200, error: 'eFD answered with a bot challenge page' });
+  });
+
+  it('sends no sec-fetch-* headers on the agreement POST', async () => {
+    let agreeHeaders: Headers | null = null;
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === SENATE_SEARCH) {
+        return new Response(LANDING, { status: 200, headers: { 'set-cookie': 'csrftoken=c; Path=/' } });
+      }
+      agreeHeaders = new Headers(init?.headers);
+      return new Response('', { status: 302 });
+    }) as typeof fetch;
+    await probeSenateEfdThroughProxy(PROXY, fetchImpl, 1000);
+    expect(agreeHeaders).not.toBeNull();
+    for (const name of ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site']) {
+      expect(agreeHeaders!.has(name)).toBe(false);
+    }
+  });
+
   it('is degraded when the landing page has no csrf token', async () => {
     const fetchImpl = (async () => new Response('<html></html>', { status: 200 })) as typeof fetch;
     const rec = await probeSenateEfdThroughProxy(PROXY, fetchImpl, 1000);
@@ -257,6 +280,23 @@ describe('refreshSenateEfdProxyProbe', () => {
     expect(calls).toHaveLength(1);
     await refreshSenateEfdProxyProbe(env, at(12 * 60), { proxyUrl: PROXY, proxyReachable: true }, fetchImpl);
     expect(calls).toHaveLength(2);
+  });
+
+  it('clears a synthetic residential-proxy-down record to ok when the relay recovers during the 12h throttle', async () => {
+    const { env } = memEnv();
+    const calls: string[] = [];
+    const fetchImpl = efdFetch(() => new Response('', { status: 302 }), calls);
+    const at = (min: number) => new Date(now.getTime() + min * 60_000);
+    await refreshSenateEfdProxyProbe(env, at(0), { proxyUrl: PROXY, proxyReachable: true }, fetchImpl);
+    expect(calls).toHaveLength(2);
+    expect(await readSenateEfdProbe(env)).toMatchObject({ state: 'ok', dialed: true });
+
+    await refreshSenateEfdProxyProbe(env, at(30), { proxyUrl: PROXY, proxyReachable: false }, fetchImpl);
+    expect(await readSenateEfdProbe(env)).toMatchObject({ state: 'degraded', error: 'residential proxy down', dialed: false });
+
+    await refreshSenateEfdProxyProbe(env, at(37), { proxyUrl: PROXY, proxyReachable: true }, fetchImpl);
+    expect(calls).toHaveLength(2); // did not re-dial eFD inside 12h window
+    expect(await readSenateEfdProbe(env)).toMatchObject({ state: 'ok', error: null, dialed: false, lastDialedAt: at(0).toISOString() });
   });
 
   it('a relay-down tick never downgrades a stored Akamai block', async () => {

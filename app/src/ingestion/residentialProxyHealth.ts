@@ -12,6 +12,7 @@ import {
   BROWSER_HEADERS,
   CookieJar,
   looksLikeSenateAgreementWall,
+  looksLikeSenateBotChallenge,
   parseCsrfMiddlewareToken,
   SENATE_SEARCH,
 } from './senateSource.ts';
@@ -427,11 +428,10 @@ export const SENATE_EFD_LANDING_HEADERS: Readonly<Record<string, string>> = {
   'sec-fetch-user': '?1',
   'upgrade-insecure-requests': '1',
 };
+// No sec-fetch-* on the agreement POST, matching establishSenateSession:
+// since 2026-12-20 those headers draw Akamai's 200 JavaScript challenge.
 export const SENATE_EFD_AGREEMENT_HEADERS: Readonly<Record<string, string>> = {
   'content-type': 'application/x-www-form-urlencoded',
-  'sec-fetch-dest': 'document',
-  'sec-fetch-mode': 'navigate',
-  'sec-fetch-site': 'same-origin',
 };
 
 /** eFD pages we classify are small; cap what we scan and keep. */
@@ -542,6 +542,9 @@ export async function probeSenateEfdThroughProxy(
       if (looksLikeSenateAgreementWall(agreeBody)) {
         return { ...base, ok: false, state: 'degraded', status: 200, step, error: 'eFD still shows the agreement form' };
       }
+      if (looksLikeSenateBotChallenge(agreeBody)) {
+        return { ...base, ok: false, state: 'degraded', status: 200, step, error: 'eFD answered with a bot challenge page' };
+      }
       return { ...base, ok: true, state: 'ok', status: 200, step, error: null };
     }
     return classifyEfdFailure(base, step, agree, agreeBody);
@@ -618,9 +621,15 @@ export async function refreshSenateEfdProxyProbe(
   if (edgeBackoff && isSenateEdgeBackoffActive(edgeBackoff, now)) return;
   const lastMs = lastDialedAt ? Date.parse(lastDialedAt) : NaN;
   if (Number.isFinite(lastMs) && now.getTime() - lastMs < SENATE_EFD_PROXY_PROBE_INTERVAL_MS) {
-    // Throttled.  If the stored record is a relay-down one, the relay is back
-    // but eFD state is unknown until the next allowed dial, so leave it as is
-    // (pipelineHealth reads that record as the canary state until the next scheduled dial).
+    // Throttled.  If the stored record is only a synthetic relay-down record
+    // written while the proxy was unreachable, clear it back to ok now that
+    // the relay is healthy again (without dialing eFD inside the 12h window).
+    if (last?.state === 'degraded' && last?.dialed === false) {
+      await persistSenateEfdProbe(env, {
+        ok: true, state: 'ok', status: null, checkedAt, egress: 'proxy', dialed: false, lastDialedAt,
+        step: null, error: null,
+      });
+    }
     return;
   }
   const rec = await probeSenateEfdThroughProxy(

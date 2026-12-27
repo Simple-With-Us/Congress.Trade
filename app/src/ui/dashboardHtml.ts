@@ -33,6 +33,7 @@
 import { APP_STORE_URL } from './appLinks.ts';
 import { DASHBOARD_CSS_VERSION } from './dashboardStyles.ts';
 import { DASHBOARD_APP_JS_VERSION } from './dashboardClient.ts';
+import { banStatusSectionHtml } from './banStatus.ts';
 
 /** CT-1620: skeleton rows for the directory tables' initial paint, matching
  *  the skRows() shape the client script swaps in while loading (both keep
@@ -209,7 +210,7 @@ export const DASHBOARD_HTML = /* html */ `<!DOCTYPE html>
 <a class="skip-link" href="#main">Skip to main content</a>
 
 <header class="top">
-  <a class="brand" href="/?view=trends" aria-label="Congress.Trade - home" onclick="event.preventDefault(); showView('trends'); window.scrollTo({ top: 0 });">
+  <a class="brand" href="/?view=trends" aria-label="Congress.Trade - home" onclick="if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||event.button===1||event.button===2)return; event.preventDefault(); showView('trends'); window.scrollTo({ top: 0 });">
     <img class="brand-logo" id="brandLogo" src="/assets/brand-logo-light.webp?v=21" data-src-dark="/assets/brand-logo-dark.webp?v=21" data-src-light="/assets/brand-logo-light.webp?v=21" alt="Congress.Trade" width="920" height="184" decoding="async" fetchpriority="high" /></a>
   <nav class="tabs" role="tablist" aria-label="Primary views">
     <a href="/?view=trends" data-view="trends" data-mobile="Trends" class="active" id="tab-trends" role="tab" aria-selected="true" aria-current="page" aria-controls="view-trends"><span class="tab-ico" aria-hidden="true">📈</span><span class="tab-label">Trends</span></a>
@@ -571,6 +572,7 @@ export const DASHBOARD_HTML = /* html */ `<!DOCTYPE html>
       </details>
     </div>
 
+${banStatusSectionHtml()}
     <!-- Disclosure timeliness -->
     <details class="section trends-fold" open>
       <summary class="tf-h">Disclosure Timeliness<span class="fold-cue" aria-hidden="true"></span></summary>

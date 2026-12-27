@@ -16,7 +16,7 @@ describe('probeResidentialProxyHealth', () => {
       new Response('<html>OK</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
     );
 
-    const proxyUrl = 'http://100.113.106.39:3128';
+    const proxyUrl = 'http://proxy.example:3128';
     const result = await probeResidentialProxyHealth(proxyUrl, mockFetch);
     expect(result.configured).toBe(true);
     expect(result.reachable).toBe(true);
@@ -33,7 +33,7 @@ describe('probeResidentialProxyHealth', () => {
       new Response('Not Found', { status: 404 }),
     );
 
-    const result = await probeResidentialProxyHealth('http://100.113.106.39:3128', mockFetch);
+    const result = await probeResidentialProxyHealth('http://proxy.example:3128', mockFetch);
     expect(result.configured).toBe(true);
     expect(result.reachable).toBe(true);
     expect(result.status).toBe(404);
@@ -44,7 +44,7 @@ describe('probeResidentialProxyHealth', () => {
       new Response('Bad Gateway', { status: 502 }),
     );
 
-    const result = await probeResidentialProxyHealth('http://100.113.106.39:3128', mockFetch);
+    const result = await probeResidentialProxyHealth('http://proxy.example:3128', mockFetch);
     expect(result.configured).toBe(true);
     expect(result.reachable).toBe(false);
     expect(result.status).toBe(502);
@@ -54,7 +54,7 @@ describe('probeResidentialProxyHealth', () => {
   it('handles network error / timeout gracefully', async () => {
     const mockFetch = vi.fn().mockRejectedValue(new Error('Connection refused'));
 
-    const result = await probeResidentialProxyHealth('http://100.113.106.39:3128', mockFetch);
+    const result = await probeResidentialProxyHealth('http://proxy.example:3128', mockFetch);
     expect(result.configured).toBe(true);
     expect(result.reachable).toBe(false);
     expect(result.error).toContain('Connection refused');

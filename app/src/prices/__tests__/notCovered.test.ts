@@ -297,10 +297,10 @@ describe('rule (b): stuck-while-pending sweep', () => {
   }
 
   it('marks a 73h-stuck pending ticker when the corpus is fresh', async () => {
-    expect(ST_NOT_COVERED_STUCK_HOURS).toBe(72);
+    expect(ST_NOT_COVERED_STUCK_HOURS).toBe(120);
     seedFreshCorpus();
     seedTrade('t-s1', 'STUCK');
-    seedSr('STUCK', { priceUnavailable: 0, priceCheckedAt: hoursAgoIso(73) });
+    seedSr('STUCK', { priceUnavailable: 0, priceCheckedAt: hoursAgoIso(121) });
 
     const res = await markStuckPeerPriceTickersNotCovered(env, NOW);
 
@@ -309,7 +309,7 @@ describe('rule (b): stuck-while-pending sweep', () => {
     expect(row?.price_unavailable).toBe(PRICE_UNAVAILABLE_NOT_COVERED);
     expect(row?.price_checked_at).toBe(NOW.toISOString());
     expect(row?.price_unavailable_reason).toBe(
-      'st_not_covered since 2026-10-23: no price_checked_at progress for 72h while pending',
+      'st_not_covered since 2026-10-23: no price_checked_at progress for 120h while pending',
     );
     // No longer pending once marked.
     expect(pendingCount()).toBe(0);
@@ -318,14 +318,14 @@ describe('rule (b): stuck-while-pending sweep', () => {
   it('leaves a 71h pending ticker untouched', async () => {
     seedFreshCorpus();
     seedTrade('t-s2', 'FRESH');
-    seedSr('FRESH', { priceUnavailable: 0, priceCheckedAt: hoursAgoIso(71) });
+    seedSr('FRESH', { priceUnavailable: 0, priceCheckedAt: hoursAgoIso(119) });
 
     const res = await markStuckPeerPriceTickersNotCovered(env, NOW);
 
     expect(res).toEqual({ marked: 0, qualified: 0 });
     const row = srRow('FRESH');
     expect(row?.price_unavailable).toBe(0);
-    expect(row?.price_checked_at).toBe(hoursAgoIso(71));
+    expect(row?.price_checked_at).toBe(hoursAgoIso(119));
     expect(pendingCount()).toBe(1);
   });
 
@@ -347,12 +347,27 @@ describe('rule (b): stuck-while-pending sweep', () => {
     seedSr('CORP', { latestPriceDate: '2020-01-01' });
     seedPrice('CORP', '2020-01-01');
     seedTrade('t-s3', 'STUCK');
-    seedSr('STUCK', { priceUnavailable: 0, priceCheckedAt: hoursAgoIso(73) });
+    seedSr('STUCK', { priceUnavailable: 0, priceCheckedAt: hoursAgoIso(121) });
 
     const res = await markStuckPeerPriceTickersNotCovered(env, NOW);
 
     expect(res).toEqual({ marked: 0, qualified: 0 });
     expect(srRow('STUCK')?.price_unavailable).toBe(0);
+  });
+
+  it('does not sweep active tickers across a Friday-to-Monday weekend rollover (~78h)', async () => {
+    seedFreshCorpus();
+    seedTrade('t-wknd', 'AGG');
+    seedSr('AGG', {
+      priceUnavailable: 0,
+      priceCheckedAt: hoursAgoIso(78),
+      latestPriceDate: '2026-10-20',
+    });
+
+    const res = await markStuckPeerPriceTickersNotCovered(env, NOW);
+
+    expect(res).toEqual({ marked: 0, qualified: 0 });
+    expect(srRow('AGG')?.price_unavailable).toBe(0);
   });
 
   it('marks none when more than ST_NOT_COVERED_MAX_BATCH qualify and none look terminal', async () => {
@@ -363,7 +378,7 @@ describe('rule (b): stuck-while-pending sweep', () => {
       seedTrade(`t-many-${i}`, ticker);
       seedSr(ticker, {
         priceUnavailable: 0,
-        priceCheckedAt: hoursAgoIso(73),
+        priceCheckedAt: hoursAgoIso(121),
         latestPriceDate: FRESH_THROUGH,
       });
     }
@@ -385,7 +400,7 @@ describe('rule (b): stuck-while-pending sweep', () => {
       seedTrade(`t-term-${i}`, ticker);
       seedSr(ticker, {
         priceUnavailable: 0,
-        priceCheckedAt: hoursAgoIso(73 + i),
+        priceCheckedAt: hoursAgoIso(121 + i),
         latestPriceDate: '2020-01-01',
       });
     }
@@ -406,7 +421,7 @@ describe('rule (b): stuck-while-pending sweep', () => {
     for (let i = 0; i < 50; i++) {
       const ticker = `EDGE${i}`;
       seedTrade(`t-edge-${i}`, ticker);
-      seedSr(ticker, { priceUnavailable: 0, priceCheckedAt: hoursAgoIso(73) });
+      seedSr(ticker, { priceUnavailable: 0, priceCheckedAt: hoursAgoIso(121) });
     }
 
     const res = await markStuckPeerPriceTickersNotCovered(env, NOW);
@@ -436,7 +451,7 @@ describe('daily not-covered re-check', () => {
       priceUnavailable: 4,
       priceCheckedAt: hoursAgoIso(100),
       latestPriceDate: '2026-10-21',
-      reason: 'st_not_covered since 2026-10-20: no price_checked_at progress for 72h while pending',
+      reason: 'st_not_covered since 2026-10-20: no price_checked_at progress for 120h while pending',
     });
     const client = stubClient(() => [{ date: '2026-10-22', close: 42 }]);
 
@@ -452,7 +467,7 @@ describe('daily not-covered re-check', () => {
   });
 
   it('on empty ST output stays 4, advances price_checked_at, keeps the reason since-date', async () => {
-    const reason = 'st_not_covered since 2026-10-20: no price_checked_at progress for 72h while pending';
+    const reason = 'st_not_covered since 2026-10-20: no price_checked_at progress for 120h while pending';
     seedTrade('t-r2', 'STILLGONE');
     seedSr('STILLGONE', {
       priceUnavailable: 4,
@@ -561,7 +576,7 @@ describe('health metrics carry the not-covered count', () => {
       seedSr(ticker, {
         priceUnavailable: 4,
         priceCheckedAt: hoursAgoIso(100),
-        reason: 'st_not_covered since 2026-10-20: no price_checked_at progress for 72h while pending',
+        reason: 'st_not_covered since 2026-10-20: no price_checked_at progress for 120h while pending',
       });
     }
 
@@ -588,7 +603,7 @@ describe('health metrics carry the not-covered count', () => {
     for (let i = 0; i < 15; i++) {
       const ticker = `STALL${i}`;
       seedTrade(`t-stall-${i}`, ticker);
-      seedSr(ticker, { priceUnavailable: 0, priceCheckedAt: hoursAgoIso(73) });
+      seedSr(ticker, { priceUnavailable: 0, priceCheckedAt: hoursAgoIso(121) });
     }
 
     kvStore.set(PRICE_DRAIN_LAST_PROGRESS_KEY, hoursAgoIso(80));
@@ -715,7 +730,7 @@ describe('Kody review follow-ups (#2849)', () => {
     seedFreshCorpus();
     seedTrade('t-e2', 'ERRSTUCK');
     seedSr('ERRSTUCK', {
-      priceCheckedAt: hoursAgoIso(80),
+      priceCheckedAt: hoursAgoIso(125),
       reason: `${ST_FETCH_ERROR_REASON_PREFIX}peer 500 upstream`,
     });
 
@@ -724,7 +739,7 @@ describe('Kody review follow-ups (#2849)', () => {
     const row = srRow('ERRSTUCK');
     expect(row?.price_unavailable).toBe(PRICE_UNAVAILABLE_NOT_COVERED);
     expect(row?.price_unavailable_reason).toBe(
-      'st_not_covered since 2026-10-23: no price_checked_at progress for 72h while pending; last ST fetch errored (peer 500 upstream)',
+      'st_not_covered since 2026-10-23: no price_checked_at progress for 120h while pending; last ST fetch errored (peer 500 upstream)',
     );
   });
 
@@ -839,7 +854,7 @@ describe('Kody follow-ups on #2849 (post-merge)', () => {
     seedSr(ticker, {
       priceUnavailable: 4,
       priceCheckedAt: hoursAgoIso(100),
-      reason: 'st_not_covered since 2026-10-01: no price_checked_at progress for 72h while pending',
+      reason: 'st_not_covered since 2026-10-01: no price_checked_at progress for 120h while pending',
     });
   }
 
@@ -942,14 +957,14 @@ describe('Kody follow-ups on #2849 (post-merge)', () => {
     seedSr('CORP2', { latestPriceDate: FRESH_THROUGH });
     seedPrice('CORP2', FRESH_THROUGH);
     seedTrade('t-one', 'ONEERR');
-    seedSr('ONEERR', { priceCheckedAt: hoursAgoIso(120), reason: `${ST_FETCH_ERROR_REASON_PREFIX}peer 500 upstream` });
+    seedSr('ONEERR', { priceCheckedAt: hoursAgoIso(125), reason: `${ST_FETCH_ERROR_REASON_PREFIX}peer 500 upstream` });
 
     await markStuckPeerPriceTickersNotCovered(env, NOW);
 
     const reason = String(srRow('ONEERR')?.price_unavailable_reason);
     expect(reason).not.toMatch(/kept erroring|erroring for/);
     expect(reason).toBe(
-      'st_not_covered since 2026-10-23: no price_checked_at progress for 72h while pending; last ST fetch errored (peer 500 upstream)',
+      'st_not_covered since 2026-10-23: no price_checked_at progress for 120h while pending; last ST fetch errored (peer 500 upstream)',
     );
   });
 

@@ -7,13 +7,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     WORKER_ID=server_cpu_1 \
     POLL_INTERVAL_SEC=30
 
-# System OCR + PDF render (CPU only)
+# System OCR + PDF render (CPU only).  curl is the Infisical transport for
+# infisical_config.py — Infisical's edge refuses Python-urllib clients, and
+# the slim image ships without curl.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       tesseract-ocr \
       tesseract-ocr-eng \
       poppler-utils \
       libgl1 \
       libglib2.0-0 \
+      curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

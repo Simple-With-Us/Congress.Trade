@@ -564,8 +564,28 @@ export function issuerWords(names: Iterable<string>): Set<string> {
   return words;
 }
 
-/** CUSIP (9-char) and ISIN (12-char) shapes are never digit garble. */
+const SEDOL_WEIGHTS = [1, 3, 1, 7, 3, 9, 1] as const;
+
+/**
+ * Verify an official 7-character SEDOL security code (uppercase consonants +
+ * digits, no vowels A/E/I/O/U, trailing check digit), e.g. B1WSP14 (AAlberts).
+ * Check-digit verification ensures OCR digit garble never slips through.
+ */
+function isValidSedol(word: string): boolean {
+  if (!/^[0-9B-DF-HJ-NP-TV-Z]{6}\d$/.test(word)) return false;
+  if (!/[B-DF-HJ-NP-TV-Z]/.test(word)) return false;
+  let sum = 0;
+  for (let i = 0; i < 7; i += 1) {
+    const code = word.charCodeAt(i);
+    const val = code >= 48 && code <= 57 ? code - 48 : code - 55;
+    sum += val * SEDOL_WEIGHTS[i];
+  }
+  return sum % 10 === 0;
+}
+
+/** SEDOL (7-char verified), CUSIP (9-char) and ISIN (12-char) shapes are never digit garble. */
 function looksLikeSecurityId(word: string): boolean {
+  if (isValidSedol(word)) return true;
   if (/^[A-Z0-9]{9}$/.test(word) && /[A-Z]/.test(word) && /\d/.test(word)) return true;
   return /^[A-Z]{2}[A-Z0-9]{10}$/.test(word);
 }

@@ -487,4 +487,104 @@ describe('review queue admin API', () => {
     expect(auditBinds[0]).toContain('manual');
     expect(auditBinds[0]).toContain('admin-token');
   });
+
+  it('POST /review/:docId verified_empty requires a non-empty resolutionReason', async () => {
+    const db = {
+      prepare(sql: string) {
+        return {
+          bind() { return this; },
+          async first<T>() {
+            if (/FROM review_queue/i.test(sql)) {
+              return {
+                doc_id: 'H-2026-9116421',
+                reason: 'extract_empty_failure',
+                payload: '{}',
+                created_at: '2026-12-09T14:04:01.075Z',
+                resolved: 0,
+                review_revision: 5,
+              } as T;
+            }
+            return null as T | null;
+          },
+          async all<T>() { return { results: [] as T[] }; },
+          async run() { return { success: true, meta: { changes: 1 } }; },
+        };
+      },
+    } as unknown as D1Database;
+
+    const res = await app.request(
+      '/review/H-2026-9116421',
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision: 'verified_empty', reviewRevision: 5, resolutionReason: 'no' }),
+      },
+      { ADMIN_TOKEN: 'admin-secret', DB: db } as never,
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /review/:docId verified_empty closes explicit-none filings atomically', async () => {
+    const batchSqls: string[] = [];
+    const auditBinds: unknown[][] = [];
+    const db = {
+      prepare(sql: string) {
+        let params: unknown[] = [];
+        const stmt = {
+          bind(...args: unknown[]) { params = args; return stmt; },
+          async first<T>() {
+            if (/FROM review_queue/i.test(sql)) {
+              return {
+                doc_id: 'H-2026-9116421',
+                reason: 'extract_empty_failure',
+                payload: '{}',
+                created_at: '2026-12-09T14:04:01.075Z',
+                resolved: 0,
+                review_revision: 5,
+              } as T;
+            }
+            return null as T | null;
+          },
+          async all<T>() { return { results: [] as T[] }; },
+          async run() {
+            if (/INSERT INTO ingestion_decisions/i.test(sql)) auditBinds.push(params);
+            return { success: true, meta: { changes: 1 } };
+          },
+          sql,
+          params: () => params,
+        };
+        return stmt;
+      },
+      async batch(stmts: Array<{ sql: string }>) {
+        for (const s of stmts) batchSqls.push(s.sql);
+        return stmts.map(() => ({ success: true, meta: { changes: 1 } }));
+      },
+    } as unknown as D1Database;
+
+    const res = await app.request(
+      '/review/H-2026-9116421',
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          decision: 'verified_empty',
+          reviewRevision: 5,
+          resolutionReason: 'explicit_none: Nothing to report for November 2026',
+        }),
+      },
+      { ADMIN_TOKEN: 'admin-secret', DB: db } as never,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      docId: 'H-2026-9116421',
+      decision: 'verified_empty',
+      resolved: true,
+      resolutionReason: 'explicit_none: Nothing to report for November 2026',
+    });
+    expect(batchSqls.some((s) => /resolution_kind = 'verified_empty'/i.test(s))).toBe(true);
+    expect(batchSqls.some((s) => /SET ingest_status = 'verified_empty'/i.test(s))).toBe(true);
+    expect(auditBinds.length).toBe(1);
+    expect(auditBinds[0]).toContain('verified_empty');
+  });
 });

@@ -2189,10 +2189,18 @@ final class CongressTradeTests: XCTestCase {
             sleeper: { _ in }
         )
         var splitURL: URL?
+        var sectorURL: URL?
         var leaderboardURL: URL?
         MockURLProtocol.handler = { request in
             if request.url?.path.contains("/api/analytics/party-split") == true {
                 splitURL = request.url
+            }
+            if request.url?.path.contains("/api/analytics/sector-breakdown") == true {
+                sectorURL = request.url
+                return Self.response(
+                    for: request,
+                    json: #"{"sectors":[{"assetType":"Public Equity","assetTypeCategory":"public_equity","rawAssetTypes":["ST","Stock"],"tradeCount":2,"buyCount":2,"sellCount":0,"estVolumeUsd":3000,"estNetFlowUsd":1500,"uniqueMembers":1,"uniqueTickers":1}]}"#
+                )
             }
             if request.url?.path.contains("/api/analytics/ticker-leaderboard") == true {
                 leaderboardURL = request.url
@@ -2207,6 +2215,10 @@ final class CongressTradeTests: XCTestCase {
 
         let split = try XCTUnwrap(URLComponents(url: XCTUnwrap(splitURL), resolvingAgainstBaseURL: false))
         XCTAssertEqual(split.queryItems?.first(where: { $0.name == "party" })?.value, "D")
+        let sector = try XCTUnwrap(URLComponents(url: XCTUnwrap(sectorURL), resolvingAgainstBaseURL: false))
+        XCTAssertEqual(sector.queryItems?.first(where: { $0.name == "party" })?.value, "D")
+        XCTAssertEqual(store.sectorBreakdown.first?.id, "public_equity")
+        XCTAssertEqual(store.sectorBreakdown.first?.assetType, "Public Equity")
         let board = try XCTUnwrap(URLComponents(url: XCTUnwrap(leaderboardURL), resolvingAgainstBaseURL: false))
         XCTAssertEqual(board.queryItems?.first(where: { $0.name == "sort" })?.value, "volume")
         XCTAssertNil(board.queryItems?.first(where: { $0.name == "rankBy" }))

@@ -5,6 +5,7 @@
 
 import type { Env } from '../shared/types.ts';
 import { get } from '../shared/db.ts';
+import { resolveUsMarketPriceDate } from '../shared/usMarketPriceDate.ts';
 import { excludeCompetitorFixtureTransactionSql } from '../shared/competitorFixtures.ts';
 import {
   lastTradingDay,
@@ -102,8 +103,7 @@ export async function readCorpusLatestPriceDate(env: Env): Promise<string | null
       env.DB,
       'SELECT MAX(latest_price_date) AS d FROM securities_ref',
     );
-    const d = row?.d;
-    return d && d.length >= 10 ? d.slice(0, 10) : null;
+    return await resolveUsMarketPriceDate(env.DB, row?.d);
   } catch {
     return null;
   }

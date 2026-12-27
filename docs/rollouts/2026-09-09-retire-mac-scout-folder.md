@@ -27,7 +27,7 @@ This PR deletes the checked-in Mac stack:
    Coolify/tunnel origin is gone, **unset** `SENATE_RELAY_URL` in Infisical so
    probes do not stay red on a dead host.
 3. **Residential proxy** — do not restore the Mac Tailscale listener
-   (`100.113.106.39:3128` from `2026-08-28-tailscale-residential-proxy.md`).
+   (port 3128 on the Mac's private-network address from `2026-08-28-tailscale-residential-proxy.md`).
    Point Infisical `RESIDENTIAL_PROXY_URL` at the physical-device / WireGuard
    proxy before relying on residential egress after this merge.
 4. **Runbooks** — `AGENTS.md` and `app/DEPLOY.md` no longer send responders to

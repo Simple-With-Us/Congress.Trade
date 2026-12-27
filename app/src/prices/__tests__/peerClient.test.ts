@@ -88,6 +88,20 @@ describe('buildPeerPriceClient — bearer auth', () => {
     await expect(client.eodHistory('AAIGF', '2024-01-01', '2024-02-01')).rejects.toBeInstanceOf(PeerStaleResponseError);
   });
 
+  it('throws PeerStaleResponseError on HTTP 409 with { ok: false, error: "stale" } (Cloudflare-safe status)', async () => {
+    const { PeerStaleResponseError, readPeerStaleCloses } = await import('../peer.ts');
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ ok: false, error: 'stale' }), { status: 409 })) as unknown as typeof fetch;
+    const client = buildPeerPriceClient('https://peer.example', fetchImpl, DUMMY_TOKEN, PEER_STRICT_OPTS);
+    try {
+      await client.eodHistory('AAGIY', '2024-01-01', '2024-02-01');
+      expect.fail('expected stale throw');
+    } catch (e) {
+      expect(e).toBeInstanceOf(PeerStaleResponseError);
+      expect(readPeerStaleCloses(e)).toEqual([]);
+    }
+  });
+
   it('throws PeerStaleResponseError on stale 502 with empty closes (thin session / OTC lag)', async () => {
     const { PeerStaleResponseError, readPeerStaleCloses } = await import('../peer.ts');
     const fetchImpl = (async () =>
