@@ -791,6 +791,11 @@ else
     release_dump_lock
     assert_eq "$(dump_lock_free)" free "$app run releases the dump lock"
   done
+  printf 'keep\n' > "$DL"
+  BACKUP_APP_LIST=(socratic)
+  acquire_dump_lock > "$TMP/dl.log"
+  release_dump_lock
+  assert_eq "$(cat "$DL")" keep "opening the dump lock does not truncate it"
   BACKUP_APP_LIST=(congress)
   acquire_dump_lock > "$TMP/dl.log"
   assert_eq "$(dump_lock_free)" free "congress run takes no dump lock"

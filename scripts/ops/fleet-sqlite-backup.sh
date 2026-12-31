@@ -869,9 +869,11 @@ upload_b2_set() {
 # still refuses to start without room.  Congress.Trade dumps are small and skip it.
 acquire_dump_lock() {
   app_enabled socratic || app_enabled usage-monitor || return 0
-  local lock="${FLEET_BACKUP_DUMP_LOCKFILE:-$(dirname "$LOCKFILE")/fleet-sqlite-backup-dump.lock}"
-  local wait_s="${FLEET_BACKUP_DUMP_LOCK_WAIT:-5400}"
-  if ! { exec 8>"$lock"; } 2>/dev/null; then
+  local lock="${FLEET_BACKUP_DUMP_LOCKFILE:-/var/lock/fleet-sqlite-backup-dump.lock}"
+  # 75 minutes: an 8:30 PM run gives up at 9:45, ahead of the 10:20 PM Qdrant
+  # snapshot.  The Socratic run has released by 9:25 on recent nights.
+  local wait_s="${FLEET_BACKUP_DUMP_LOCK_WAIT:-4500}"
+  if ! { exec 8>>"$lock"; } 2>/dev/null; then
     echo "[fleet-backup] WARN cannot open dump lock $lock; running without it"
     return 0
   fi
@@ -1001,7 +1003,8 @@ fi
 # default 2d) AND keep-count (FLEET_BACKUP_KEEP_COUNT, default 2 newest COMPLETE
 # dumps per app dir, plain .db or .db.zst).  Then compress surviving plain dumps.
 apply_local_retention
-# The raw copy is compressed or gone; the next run may dump.
+# Compression has run.  A raw copy it had to keep outlives this run anyway, and
+# the next run's free-space check covers that.
 release_dump_lock
 echo "[fleet-backup] done $(fleet_ct_label "$STAMP") finished $(fleet_ct_label)"
 df -h /data / | tail -5
