@@ -862,6 +862,40 @@ upload_b2_set() {
   return "$rc"
 }
 
+# CT-2533: the Socratic and Usage Monitor raw dumps are large, and each stays on
+# the volume until it is compressed.  Their cron runs overlap in the evening, so
+# the two share one lock and the second waits.  A wait that times out runs the
+# backup anyway: a tight disk is better than a missed backup, and backup_one
+# still refuses to start without room.  Congress.Trade dumps are small and skip it.
+# One path for every lane, in a root-only directory: in /var/lock another user
+# could create the name first and block or disable the lock.
+dump_lock_path() {
+  printf '%s\n' "${FLEET_BACKUP_DUMP_LOCKFILE:-/var/lib/fleet-backup/dump.lock}"
+}
+
+acquire_dump_lock() {
+  app_enabled socratic || app_enabled usage-monitor || return 0
+  local lock
+  lock="$(dump_lock_path)"
+  mkdir -p "$(dirname "$lock")" 2>/dev/null || true
+  # 75 minutes: an 8:30 PM run gives up at 9:45, ahead of the 10:20 PM Qdrant
+  # snapshot.  The Socratic run has released by 9:25 on recent nights.
+  local wait_s="${FLEET_BACKUP_DUMP_LOCK_WAIT:-4500}"
+  if ! { exec 8>>"$lock"; } 2>/dev/null; then
+    echo "[fleet-backup] WARN cannot open dump lock $lock; running without it"
+    return 0
+  fi
+  if ! flock -w "$wait_s" 8; then
+    echo "[fleet-backup] WARN dump lock still held after ${wait_s}s; running anyway"
+    exec 8>&-
+  fi
+  return 0
+}
+
+release_dump_lock() {
+  { exec 8>&-; } 2>/dev/null || true
+}
+
 if [ "${FLEET_BACKUP_LIB_ONLY:-0}" = "1" ]; then
   return 0 2>/dev/null || exit 0
 fi
@@ -925,6 +959,10 @@ if [ "$FLEET_BACKUP_DRY_RUN" = "1" ]; then
   exit 0
 fi
 
+acquire_dump_lock
+# Stamp the dumps with the time they are taken, not the time this run queued.
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+
 # Socratic: Coolify docker volume
 if app_enabled socratic; then
   SOCRATIC_VOL=$(docker volume ls -q | grep -E 'socratic.*prod-app-data|prod-app-data' | head -1 || true)
@@ -973,6 +1011,9 @@ fi
 # default 2d) AND keep-count (FLEET_BACKUP_KEEP_COUNT, default 2 newest COMPLETE
 # dumps per app dir, plain .db or .db.zst).  Then compress surviving plain dumps.
 apply_local_retention
+# Compression has run.  A raw copy it had to keep outlives this run anyway, and
+# the next run's free-space check covers that.
+release_dump_lock
 echo "[fleet-backup] done $(fleet_ct_label "$STAMP") finished $(fleet_ct_label)"
 df -h /data / | tail -5
 
