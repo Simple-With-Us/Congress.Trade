@@ -776,6 +776,45 @@ SH
 [ "$space_rc" -eq 0 ] || fail=1
 fi
 
+# --- Shared dump lock (CT-2533) --------------------------------------------
+if ! command -v flock >/dev/null 2>&1; then
+  echo "SKIP dump lock tests (no flock)"
+else
+  DL="$TMP/dump.lock"
+  FLEET_BACKUP_DUMP_LOCKFILE="$DL"
+  FLEET_BACKUP_DUMP_LOCK_WAIT=1
+  dump_lock_free() { flock -n "$DL" true && echo free || echo held; }
+  for app in socratic usage-monitor; do
+    BACKUP_APP_LIST=("$app")
+    acquire_dump_lock > "$TMP/dl.log"
+    assert_eq "$(dump_lock_free)" held "$app run holds the dump lock"
+    release_dump_lock
+    assert_eq "$(dump_lock_free)" free "$app run releases the dump lock"
+  done
+  BACKUP_APP_LIST=(congress)
+  acquire_dump_lock > "$TMP/dl.log"
+  assert_eq "$(dump_lock_free)" free "congress run takes no dump lock"
+  exec 7>"$DL"
+  flock -n 7
+  BACKUP_APP_LIST=(usage-monitor)
+  rc=0
+  acquire_dump_lock > "$TMP/dl.log" || rc=$?
+  assert_eq "$rc" 0 "timed-out wait still lets the backup run"
+  grep -q 'WARN dump lock still held' "$TMP/dl.log" && r=yes || r=no
+  assert_eq "$r" yes "timed-out wait is logged"
+  FLEET_BACKUP_DUMP_LOCK_WAIT=10
+  ( sleep 2; flock -u 7 ) &
+  started=$SECONDS
+  acquire_dump_lock > "$TMP/dl.log"
+  wait
+  if (( SECONDS - started >= 1 )); then r=waited; else r=no-wait; fi
+  assert_eq "$r" waited "second run waits for the first"
+  assert_eq "$(dump_lock_free)" held "second run takes the lock once free"
+  release_dump_lock
+  exec 7>&-
+  unset FLEET_BACKUP_DUMP_LOCKFILE FLEET_BACKUP_DUMP_LOCK_WAIT
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo "FAILED"
   exit 1
