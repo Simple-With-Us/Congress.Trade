@@ -867,9 +867,17 @@ upload_b2_set() {
 # the two share one lock and the second waits.  A wait that times out runs the
 # backup anyway: a tight disk is better than a missed backup, and backup_one
 # still refuses to start without room.  Congress.Trade dumps are small and skip it.
+# One path for every lane, in a root-only directory: in /var/lock another user
+# could create the name first and block or disable the lock.
+dump_lock_path() {
+  printf '%s\n' "${FLEET_BACKUP_DUMP_LOCKFILE:-/var/lib/fleet-backup/dump.lock}"
+}
+
 acquire_dump_lock() {
   app_enabled socratic || app_enabled usage-monitor || return 0
-  local lock="${FLEET_BACKUP_DUMP_LOCKFILE:-/var/lock/fleet-sqlite-backup-dump.lock}"
+  local lock
+  lock="$(dump_lock_path)"
+  mkdir -p "$(dirname "$lock")" 2>/dev/null || true
   # 75 minutes: an 8:30 PM run gives up at 9:45, ahead of the 10:20 PM Qdrant
   # snapshot.  The Socratic run has released by 9:25 on recent nights.
   local wait_s="${FLEET_BACKUP_DUMP_LOCK_WAIT:-4500}"

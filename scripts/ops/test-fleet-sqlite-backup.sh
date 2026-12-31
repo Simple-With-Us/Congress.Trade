@@ -818,6 +818,14 @@ else
   release_dump_lock
   exec 7>&-
   unset FLEET_BACKUP_DUMP_LOCKFILE FLEET_BACKUP_DUMP_LOCK_WAIT
+  # Default path: the two lanes run with different per-lane lock files.
+  saved_lockfile="${LOCKFILE:-}"
+  LOCKFILE=/var/lock/fleet-sqlite-backup-st.inner.lock; st_path="$(dump_lock_path)"
+  LOCKFILE=/elsewhere/fleet-sqlite-backup-um.inner.lock; um_path="$(dump_lock_path)"
+  LOCKFILE="$saved_lockfile"
+  assert_eq "$st_path" "$um_path" "both lanes use the same default dump lock"
+  assert_eq "$st_path" /var/lib/fleet-backup/dump.lock "default dump lock is in a root-only directory"
+  assert_eq "$(grep -c 'FLEET_BACKUP_DUMP_LOCKFILE=' "${ROOT_DIR}/scripts/ops/fleet-backups.cron")" 0 "cron lines do not override the dump lock"
 fi
 
 if [ "$fail" -ne 0 ]; then

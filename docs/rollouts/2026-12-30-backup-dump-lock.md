@@ -8,7 +8,7 @@ the backup volume reached 92% on Dec 30.  That volume is where `/data/backups`
 resolves, `/mnt/fleet-extra/backups` (OPS-1159).
 
 Those two runs now share one dump lock,
-`/var/lock/fleet-sqlite-backup-dump.lock`.  The second run waits up to 75
+`/var/lib/fleet-backup/dump.lock`.  The second run waits up to 75
 minutes, then runs.  Cron times do not change.  Nothing is deleted that was not
 deleted before.
 
