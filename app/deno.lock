@@ -4,7 +4,7 @@
     "npm:@aws-sdk/client-s3@3.1196.0": "3.1196.0",
     "npm:@cloudflare/workers-types@5": "5.20261129.1",
     "npm:@eslint/js@^10.0.1": "10.0.1_eslint@10.13.0",
-    "npm:@fontsource/zilla-slab@^5.3.0": "5.3.0",
+    "npm:@fontsource/zilla-slab@6": "6.0.0",
     "npm:@google/genai@3": "3.0.0",
     "npm:@libsql/client@*": "0.18.0",
     "npm:@libsql/client@0.18": "0.18.0",
@@ -523,8 +523,8 @@
     "@exodus/bytes@1.16.0": {
       "integrity": "sha512-IcpW84uEn3N7ETtNZMlxKhfl6Pec8rUNGOTBtWbK1FKhJxIFAptZyVrvVRVBimAJxJCgc3PxepxkdWWG4DVzfA=="
     },
-    "@fontsource/zilla-slab@5.3.0": {
-      "integrity": "sha512-xbdDx5OESJDQqp3GIp4pjBgI+qpcg4AxnHLN15ekfJbG+ZYaOXg3uBjDpYlkuPQpey91afxHBNaqZgzluJ2FWA=="
+    "@fontsource/zilla-slab@6.0.0": {
+      "integrity": "sha512-8qntpadsrQvcVxnE0arhHHSIu1gJ2AF48IBXi0PAen6OJwb9m0lhQx/F51bXcY2ylgDnpjzPAII3V6RGlcdI1Q=="
     },
     "@google/genai@3.0.0": {
       "integrity": "sha512-0o2uBXPWBNUu0jWg2Id5iBtCnsd7lnxKPQfnijKvNublG/zj40CToERvz/eyfNjzzXt2kwuvxpouLUrRCZ2WUQ==",
@@ -2392,7 +2392,7 @@
       "dependencies": [
         "npm:@aws-sdk/client-s3@3.1196.0",
         "npm:@eslint/js@^10.0.1",
-        "npm:@fontsource/zilla-slab@^5.3.0",
+        "npm:@fontsource/zilla-slab@6",
         "npm:@google/genai@3",
         "npm:@libsql/client@0.18",
         "npm:@sentry/cli@^3.8.0",
