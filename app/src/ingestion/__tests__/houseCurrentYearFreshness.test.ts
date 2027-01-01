@@ -1,18 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import {
   collectHouseCurrentYearFreshnessCheck,
+  recordHouseCurrentYearOutcome,
   evaluateHouseCurrentYearFreshness,
   type HouseFreshnessEnv,
 } from '../houseCurrentYearFreshness.ts';
 
-function kvEnv(seed: Record<string, string>): HouseFreshnessEnv {
+function kvEnv(seed: Record<string, string> = {}): HouseFreshnessEnv & { store: Map<string, string> } {
+  const store = new Map<string, string>(Object.entries(seed));
   return {
+    store,
     CONFIG_KV: {
       async get(key: string) {
-        return seed[key] ?? null;
+        return store.get(key) ?? null;
       },
-      async put() {},
-      async delete() {},
+      async put(key: string, value: string) {
+        store.set(key, value);
+      },
+      async delete(key: string) {
+        store.delete(key);
+      },
     },
   };
 }
@@ -27,10 +34,12 @@ describe('house_current_year_freshness health check', () => {
   });
 
   it('reports degraded from the KV status, including the last success', async () => {
-    const check = await collectHouseCurrentYearFreshnessCheck(kvEnv({
-      'house_current_year:degraded': JSON.stringify({ year: 2027, reason: 'seen_index_reverted_404', since: '2027-01-02T10:00:00.000Z' }),
-      'house_current_year:last_success_at': JSON.stringify({ year: 2027, at: '2027-01-02T09:00:00.000Z' }),
-    }), NOW);
+    // Seed through the production recorder so the test pins the persisted shape.
+    const env = kvEnv();
+    const base = { year: 2027, liveEnabled: true, liveFailed: false, liveRows: 0 };
+    await recordHouseCurrentYearOutcome(env, { ...base, nowIso: '2027-01-02T09:00:00.000Z', bulkOk: true, seenReverted: false });
+    await recordHouseCurrentYearOutcome(env, { ...base, nowIso: '2027-01-02T10:00:00.000Z', bulkOk: false, seenReverted: true });
+    const check = await collectHouseCurrentYearFreshnessCheck(env, NOW);
     expect(check.status).toBe('degraded');
     expect(check.detail).toContain('seen_index_reverted_404');
     expect(check.detail).toContain('2027-01-02T09:00:00.000Z');
@@ -41,6 +50,17 @@ describe('house_current_year_freshness health check', () => {
     const check = evaluateHouseCurrentYearFreshness(null, { year: 2027, at: '2026-12-31T00:00:00.000Z' }, NOW.getTime());
     expect(check.status).toBe('degraded');
     expect(check.detail).toContain('stale');
+  });
+
+  it('ignores records from the prior filing year', () => {
+    const jan1 = new Date('2027-01-01T12:00:00.000Z').getTime();
+    const check = evaluateHouseCurrentYearFreshness(
+      { year: 2026, reason: 'live_search_failed', since: '2026-12-30T00:00:00.000Z' },
+      { year: 2026, at: '2026-12-31T20:00:00.000Z' },
+      jan1,
+    );
+    expect(check.status).toBe('ok');
+    expect(check.detail).toContain('No House current-year degradation recorded');
   });
 
   it('is ok with a recent last success and no degraded status', () => {

@@ -37,6 +37,15 @@ export const HOUSE_CURRENT_YEAR_CHECK_ID = 'house_current_year_freshness';
  *  holidays, quiet filing days), so only a full day without any real
  *  current-year success counts as stale. */
 export const HOUSE_CURRENT_YEAR_STALE_MS = 24 * 3600 * 1000;
+/** Rewrite last_success_at at most this often while it stays fresh (KV write budget). */
+export const HOUSE_CURRENT_YEAR_LAST_SUCCESS_REWRITE_MS = 15 * 60 * 1000;
+
+/** Current House filing year on the Clerk's ET clock, as pollHouse computes it. */
+export function houseEtYear(nowMs: number): number {
+  return Number(
+    new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric' }).format(new Date(nowMs)),
+  );
+}
 
 export type HouseCurrentYearDegradedReason =
   | 'live_search_disabled'
@@ -98,13 +107,20 @@ export async function recordHouseCurrentYearOutcome(env: HouseFreshnessEnv, o: H
   if (!env.CONFIG_KV) return;
   const kv = env.CONFIG_KV;
   try {
-    if (o.bulkOk) {
+    if (o.bulkOk && (await kv.get(houseIndexSeenKey(o.year))) == null) {
+      // Presence flag only, so write it once per year.
       await kv.put(houseIndexSeenKey(o.year), o.nowIso);
     }
     const liveRealSuccess = o.liveEnabled && !o.liveFailed && o.liveRows > 0;
     if (o.bulkOk || liveRealSuccess) {
-      const stamp: HouseCurrentYearLastSuccess = { year: o.year, at: o.nowIso };
-      await kv.put(HOUSE_CURRENT_YEAR_LAST_SUCCESS_KV_KEY, JSON.stringify(stamp));
+      const prevLast = parseJson<HouseCurrentYearLastSuccess>(await kv.get(HOUSE_CURRENT_YEAR_LAST_SUCCESS_KV_KEY));
+      const prevMs = prevLast && prevLast.year === o.year ? Date.parse(prevLast.at) : NaN;
+      const nowMs = Date.parse(o.nowIso);
+      const rewrite = !Number.isFinite(prevMs) || nowMs - prevMs >= HOUSE_CURRENT_YEAR_LAST_SUCCESS_REWRITE_MS || nowMs < prevMs;
+      if (rewrite) {
+        const stamp: HouseCurrentYearLastSuccess = { year: o.year, at: o.nowIso };
+        await kv.put(HOUSE_CURRENT_YEAR_LAST_SUCCESS_KV_KEY, JSON.stringify(stamp));
+      }
       if ((await kv.get(HOUSE_CURRENT_YEAR_DEGRADED_KV_KEY)) != null) {
         await kv.delete(HOUSE_CURRENT_YEAR_DEGRADED_KV_KEY);
       }
@@ -139,7 +155,7 @@ export async function recordHouseCurrentYearOutcome(env: HouseFreshnessEnv, o: H
     if (prev && prev.year === next.year && prev.reason === next.reason && prev.since === next.since) return;
     await kv.put(HOUSE_CURRENT_YEAR_DEGRADED_KV_KEY, JSON.stringify(next));
   } catch (err) {
-    console.warn('watcher: house current-year freshness update failed (ignored):', (err as Error).message);
+    console.warn(JSON.stringify({ event: 'house_current_year_freshness_update_failed', message: 'House current-year freshness update failed (ignored)' }));
   }
 }
 
@@ -150,6 +166,10 @@ export function evaluateHouseCurrentYearFreshness(
   nowMs: number,
 ): PipelineCheck {
   const id = HOUSE_CURRENT_YEAR_CHECK_ID;
+  // Records from another filing year say nothing about this year's freshness.
+  const currentYear = houseEtYear(nowMs);
+  if (degraded && degraded.year !== currentYear) degraded = null;
+  if (last && last.year !== currentYear) last = null;
   const lastAt = last?.at ?? null;
   const lastMs = lastAt ? Date.parse(lastAt) : NaN;
   const ageH = Number.isFinite(lastMs) ? Math.round(((nowMs - lastMs) / 3600_000) * 10) / 10 : null;
