@@ -163,9 +163,11 @@ def process_filing(filing: Dict[str, Any]) -> bool:
         return False
 
     extractor = EXTRACTOR
+    printed_filing_id = None
     try:
         detailed = extract_pdf_detailed(pdf_path, ocr_backend=OCR_BACKEND)
         transactions = detailed.rows
+        printed_filing_id = detailed.printed_filing_id
         if detailed.grid_pages:
             extractor = detailed.extractor
     except Exception as e:
@@ -185,6 +187,10 @@ def process_filing(filing: Dict[str, Any]) -> bool:
         "extractor": extractor,
         "source": "server_cpu",
     }
+    if printed_filing_id:
+        # Lets the server close a zero-row paper printout of an e-filed PTR
+        # as a named duplicate of the original.
+        payload["printedFilingId"] = printed_filing_id
     res = send_request(url, method="POST", payload=payload, timeout=120)
     if res.get("ok"):
         logger.info(

@@ -49,3 +49,23 @@ def is_form_chrome_asset(asset_name: Optional[str]) -> bool:
     if re.sub(r"[^a-z]", "", asset_name.lower()) in {"yes", "no"}:
         return True
     return _looks_like_garbled_title(asset_name) or _looks_like_sample_row(asset_name)
+
+
+# "Filing ID #20035402" printed in the top-right header of every page of an
+# e-filed House PTR.  A paper scan (822xxxx / 911xxxx) that carries it is a
+# hand-delivered printout of that e-filed report (H-2026-9116458).
+_PRINTED_FILING_ID_RE = re.compile(
+    r"Fil[il1]ng\s*[I1l]\s*[D0O]\s*[#:]?\s*(2\s*0(?:\s*\d){6})\b",
+    re.IGNORECASE,
+)
+
+
+def parse_printed_filing_id(text: Optional[str]) -> Optional[str]:
+    """Return the 8-digit e-file Filing ID printed on a PTR page, or None."""
+    if not text:
+        return None
+    m = _PRINTED_FILING_ID_RE.search(text)
+    if not m:
+        return None
+    digits = re.sub(r"\s", "", m.group(1))
+    return digits if len(digits) == 8 else None
