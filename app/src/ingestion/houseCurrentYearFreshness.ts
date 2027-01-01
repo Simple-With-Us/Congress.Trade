@@ -22,6 +22,11 @@
 import type { Env } from '../shared/types.ts';
 import type { PipelineCheck } from '../shared/pipelineHealth.ts';
 
+/** The only binding this module touches. */
+export interface HouseFreshnessEnv {
+  CONFIG_KV?: Pick<KVNamespace, 'get' | 'put' | 'delete'>;
+}
+
 export const HOUSE_CURRENT_YEAR_DEGRADED_KV_KEY = 'house_current_year:degraded';
 export const HOUSE_CURRENT_YEAR_LAST_SUCCESS_KV_KEY = 'house_current_year:last_success_at';
 export const HOUSE_INDEX_SEEN_KV_PREFIX = 'house_index_seen:';
@@ -67,7 +72,7 @@ function parseJson<T>(raw: unknown): T | null {
   }
 }
 
-export async function readHouseIndexSeen(env: Env, year: number): Promise<string | null> {
+export async function readHouseIndexSeen(env: HouseFreshnessEnv, year: number): Promise<string | null> {
   if (!env.CONFIG_KV) return null;
   return (await env.CONFIG_KV.get(houseIndexSeenKey(year))) ?? null;
 }
@@ -89,7 +94,7 @@ export interface HouseCurrentYearPollOutcome {
  * Update the current-year freshness KV after the poll's rows were persisted
  * and enqueued.  Best-effort: never throws, so telemetry cannot fail a poll.
  */
-export async function recordHouseCurrentYearOutcome(env: Env, o: HouseCurrentYearPollOutcome): Promise<void> {
+export async function recordHouseCurrentYearOutcome(env: HouseFreshnessEnv, o: HouseCurrentYearPollOutcome): Promise<void> {
   if (!env.CONFIG_KV) return;
   const kv = env.CONFIG_KV;
   try {
@@ -173,7 +178,7 @@ export function evaluateHouseCurrentYearFreshness(
   };
 }
 
-export async function collectHouseCurrentYearFreshnessCheck(env: Env, now = new Date()): Promise<PipelineCheck> {
+export async function collectHouseCurrentYearFreshnessCheck(env: HouseFreshnessEnv, now = new Date()): Promise<PipelineCheck> {
   try {
     if (!env.CONFIG_KV) {
       return { id: HOUSE_CURRENT_YEAR_CHECK_ID, status: 'unknown', detail: 'House current-year freshness uncollected', value: null };

@@ -1,18 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import type { Env } from '../../shared/types.ts';
 import {
   collectHouseCurrentYearFreshnessCheck,
   evaluateHouseCurrentYearFreshness,
+  type HouseFreshnessEnv,
 } from '../houseCurrentYearFreshness.ts';
 
-function kvEnv(seed: Record<string, string>): Env {
+function kvEnv(seed: Record<string, string>): HouseFreshnessEnv {
   return {
     CONFIG_KV: {
       async get(key: string) {
         return seed[key] ?? null;
       },
+      async put() {},
+      async delete() {},
     },
-  } as unknown as Env;
+  };
 }
 
 const NOW = new Date('2027-01-02T12:00:00.000Z');
