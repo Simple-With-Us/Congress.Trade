@@ -16,6 +16,7 @@ export const PIPELINE_CHECK_LABELS: Record<string, string> = {
   review_resolution_integrity: 'Review Resolution Integrity',
   stranded_filings: 'Stranded Filings',
   polling_house: 'House Polling',
+  house_current_year_freshness: 'House Current-Year Freshness',
   polling_senate: 'Senate Polling',
   polling_executive: 'Executive Polling',
   polling_liveness: 'Polling Liveness',

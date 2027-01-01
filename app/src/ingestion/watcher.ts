@@ -36,6 +36,7 @@ import {
 } from './probeSchedule.ts';
 import { logProbeCadence, type ProbeCadenceAuthority } from './probeCadenceLog.ts';
 import { fetchHouseIndex, pollHouseLiveSearch } from './houseSource.ts';
+import { readHouseIndexSeen, recordHouseCurrentYearOutcome } from './houseCurrentYearFreshness.ts';
 import { isHouseIndexNotPublished } from './houseIndexErrors.ts';
 import { applyHouseFiledDateIfMissing, normalizeHouseFilingDateToIso } from './houseFiledDate.ts';
 import {
@@ -743,14 +744,27 @@ async function pollHouse(
   const overlapDays = await housePriorYearOverlapDays(env);
   const inPriorYearWindow = inHousePriorYearWindow(now, overlapDays);
   let currentYearMissing = false;
+  // A current-year index that returned 200 before and now 404s (even inside
+  // the January window) is tracked separately: the prior-year rows are still
+  // saved and enqueued below, then current-year freshness is marked degraded
+  // with reason seen_index_reverted_404 instead of failing the poll.
+  let seenIndexReverted = false;
   let all: Awaited<ReturnType<typeof fetchHouseIndex>>;
   try {
     all = await fetchHouseIndex(year, { relayUrl: houseRelayUrl, signal });
   } catch (err) {
-    if (!isHouseIndexNotPublished(err) || !inPriorYearWindow) throw err;
+    if (!isHouseIndexNotPublished(err)) throw err;
+    let seenBefore = false;
+    try {
+      seenBefore = (await readHouseIndexSeen(env, year)) != null;
+    } catch {
+      seenBefore = false;
+    }
+    if (!inPriorYearWindow) throw err;
+    seenIndexReverted = seenBefore;
     currentYearMissing = true;
     all = [];
-    console.info(`watcher: house ${year} bulk index not published yet (HTTP 404); polling the ${year - 1} index and live search`);
+    console.info(`watcher: house ${year} bulk index not published yet (HTTP 404)${seenBefore ? ' after it had been seen' : ''}; polling the ${year - 1} index and live search`);
   }
   const ptrs = all.filter((f) => f.isPtr);
 
@@ -784,15 +798,20 @@ async function pollHouse(
     }
   }
 
+  let liveSearchEnabled = false;
+  let liveSearchFailed = false;
+  let liveSearchRows = 0;
   // Intraday live-search overlay: runs on each scheduled House poll (following
   // the adaptive cadence: 60s in the morning burst, 4 min shoulder, ~10 min
   // midday, 30 min overnight).  Fail-soft — a flaky live endpoint or per-source
   // timeout after the current-year bulk XML has already been fetched must never
   // discard the bulk rows above unless the outer tickSignal aborted.
-  if (await houseLiveSearchEnabled(env)) {
+  liveSearchEnabled = await houseLiveSearchEnabled(env);
+  if (liveSearchEnabled) {
     let liveErr: Error | null = null;
     try {
       const live = await pollHouseLiveSearch(year, fetch, { env, signal });
+      liveSearchRows = live.length;
       for (const f of live) {
         const existing = byDoc.get(f.pipelineDocId);
         if (!existing) {
@@ -809,6 +828,7 @@ async function pollHouse(
     } catch (err) {
       if (tickSignal?.aborted) throw err;
       liveErr = err as Error;
+      liveSearchFailed = true;
     }
       // Consecutive-failure counter — fully isolated in its own try/catch. A KV
       // blip here must never (a) fall into the poll's failure path and record a
@@ -850,6 +870,17 @@ async function pollHouse(
     ? Math.max(0, Math.round((Date.parse(nowIso) - Date.parse(prevAttemptAt)) / 1000))
     : null;
   const { count: newCount, inserted } = await persistAndEnqueue(env, discovered, nowIso, { prevProbeAt: prevAttemptAt, probeIntervalSec });
+  // Current-year freshness telemetry (CT-2534), after the rows above are
+  // persisted and enqueued.  Best-effort; never fails the poll.
+  await recordHouseCurrentYearOutcome(env, {
+    year,
+    nowIso,
+    bulkOk: !currentYearMissing,
+    seenReverted: seenIndexReverted,
+    liveEnabled: liveSearchEnabled,
+    liveFailed: liveSearchFailed,
+    liveRows: liveSearchRows,
+  });
   await alertOnStaleBulkDiscoveries(env, inserted, nowIso);
   await logPoll(env, 'house', nowIso, newCount, nowIso);
   await setLastPollAt(env, 'house', now);
