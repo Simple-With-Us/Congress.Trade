@@ -300,9 +300,11 @@ SELECT f.doc_id, rq.payload, rq.resolved, rq.resolution_kind, f.ingest_status
 function eligibleSibling(s: SiblingRow): boolean {
   return HOUSE_ID.test(s.doc_id)
     && !isPaperCopyDocId(s.doc_id)
-    // Only a published electronic filing can stand in for the paper trades;
-    // an unpublished or unresolved sibling could still be rejected later.
+    // Only a published electronic filing with no open review can stand in for
+    // the paper trades.  Reconciliation can mark a filing persisted while its
+    // review is still open, and that review could still be rejected later.
     && s.ingest_status === 'persisted'
+    && s.resolved !== 0
     // A rejected electronic filing cannot preserve the paper document's trades.
     && !(s.resolved === 1 && (s.resolution_kind === 'rejected' || s.resolution_kind === 'orphan_deleted'));
 }
@@ -386,8 +388,9 @@ export async function closePaperCopyIfDuplicate(
                AND sf.ingest_status = 'persisted'
                AND NOT EXISTS (
                  SELECT 1 FROM review_queue sr
-                  WHERE sr.doc_id = sf.doc_id AND sr.resolved = 1
-                    AND sr.resolution_kind IN ('rejected', 'orphan_deleted')
+                  WHERE sr.doc_id = sf.doc_id
+                    AND (sr.resolved = 0
+                      OR (sr.resolved = 1 AND sr.resolution_kind IN ('rejected', 'orphan_deleted')))
                )
           )`;
     const guardParams: SqlParam[] = [
