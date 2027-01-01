@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-from form_chrome import is_form_chrome_asset
+from form_chrome import is_form_chrome_asset, parse_printed_filing_id
 from grid_ptr import BRACKET_RANGES, analyze_grid, row_bracket, row_type
 from gridform import OcrBox, read_grid_page
 from ocr_backends import OcrBackend, OcrPage, extract_dates, get_backend
@@ -346,6 +346,21 @@ class PdfExtract:
     rows: List[Dict[str, Any]]
     extractor: str
     grid_pages: int
+    printed_filing_id: Optional[str] = None
+
+
+PRINTED_ID_PAGES = 3
+
+
+def _printed_filing_id(image_bgr: np.ndarray, ocr: OcrBackend) -> Optional[str]:
+    """OCR the page header band for an e-file "Filing ID #200xxxxx"."""
+    h = image_bgr.shape[0]
+    band = image_bgr[0 : max(40, h // 6), :]
+    try:
+        return parse_printed_filing_id(ocr.run(band).full_text)
+    except Exception as e:  # header OCR is advisory; never fail the extract
+        logger.warning("printed filing id OCR failed: %s", e)
+        return None
 
 
 def extract_pdf_detailed(
@@ -365,11 +380,14 @@ def extract_pdf_detailed(
         grid_tx: List[ExtractedTx] = []
         legacy_tx: List[ExtractedTx] = []
         grid_pages = 0
+        printed_id: Optional[str] = None
         for i, page_path in enumerate(pages, start=1):
             img = cv2.imread(page_path)
             if img is None:
                 logger.warning("Failed to read page image %s", page_path)
                 continue
+            if printed_id is None and i <= PRINTED_ID_PAGES:
+                printed_id = _printed_filing_id(img, ocr)
             try:
                 page = extract_page_result(img, page_num=i, ocr=ocr, ink_thr=thr)
             except Exception as e:
@@ -394,7 +412,7 @@ def extract_pdf_detailed(
             "extract_pdf %s: %d pages, %d grid pages, %d rows via %s",
             pdf_path, len(pages), grid_pages, len(all_tx), extractor,
         )
-        return PdfExtract([t.to_parsed_tx() for t in all_tx], extractor, grid_pages)
+        return PdfExtract([t.to_parsed_tx() for t in all_tx], extractor, grid_pages, printed_id)
 
 
 def extract_pdf(
