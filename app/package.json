@@ -42,7 +42,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@fontsource/zilla-slab": "^6.0.0",
-    "@sentry/cli": "^3.8.0",
+    "@sentry/cli": "^4.0.0",
     "@types/node": "26.6.12",
     "@typescript-eslint/eslint-plugin": "^8.71.0",
     "@typescript-eslint/parser": "^8.71.0",
