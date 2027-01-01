@@ -17,7 +17,10 @@ export function paperCopyDuplicateReason(siblingDocId: string): string {
 }
 
 const MIN_PAPER_ROWS = 5;
-const MIN_CONTAINMENT = 0.9;
+// Every paper row must pair with its own distinct electronic row carrying the
+// same date, type, security and amount.  A single unmatched row may be a
+// legitimate trade that exists only on paper; such documents stay open.
+const MIN_CONTAINMENT = 1;
 const PAPER_ID = new RegExp('^H-[0-9]{4}-(822|911)[0-9]{4}$');
 const HOUSE_ID = new RegExp('^H-[0-9]{4}-[0-9]+$');
 const PAGE_SIZE = 100;
@@ -57,6 +60,9 @@ interface TxRow {
   id: string;
   tx_date: string | null;
   tx_type: string | null;
+  asset_name: string | null;
+  ticker: string | null;
+  amount_min: number | null;
   deprecated_at: string | null;
   source: string | null;
 }
@@ -107,18 +113,38 @@ function normalizeType(value: unknown): string | null {
   }
 }
 
+/** Security identity: the normalized asset name, else the ticker. */
+function normalizeAsset(name: unknown, ticker: unknown): string | null {
+  if (typeof name === 'string') {
+    const n = name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    if (n.length >= 2) return 'n:' + n;
+  }
+  if (typeof ticker === 'string') {
+    const t = ticker.toUpperCase().replace(/[^A-Z0-9.]+/g, '');
+    if (t.length >= 1) return 't:' + t;
+  }
+  return null;
+}
+
+function normalizeAmount(value: unknown): string | null {
+  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? String(Math.round(n)) : null;
+}
+
 /**
- * Match on (tx_date, tx_type).  Candidates are already restricted to the same
- * filer and filing date, and this pair preserves the direction and timing of
- * each trade.  Scanned asset names, tickers and amounts are frequently mangled
- * by OCR, so requiring them to match would hide genuine paper copies.  Rows
- * with a missing or invalid date or type never match but still count in the
- * denominator, so unreadable OCR cannot inflate containment.
+ * Match on (tx_date, tx_type, security, amount_min).  A date/type pair alone is
+ * weak evidence: five different securities traded on the same days would look
+ * identical, so auto-close also needs the row-level security and amount to
+ * agree.  Rows where OCR mangled or dropped any field never match but still
+ * count in the denominator, so the document stays open for human review (or
+ * the printed-Filing-ID duplicateOf route from #3354) instead of being closed.
  */
-function rowKey(date: unknown, type: unknown): RowKey {
+function rowKey(date: unknown, type: unknown, asset: unknown, ticker: unknown, amountMin: unknown): RowKey {
   const d = normalizeDate(date);
   const t = normalizeType(type);
-  return d && t ? d + '|' + t : null;
+  const a = normalizeAsset(asset, ticker);
+  const m = normalizeAmount(amountMin);
+  return d && t && a && m ? [d, t, a, m].join('|') : null;
 }
 
 const PayloadRowSchema = z.object({
@@ -127,6 +153,11 @@ const PayloadRowSchema = z.object({
   tx_date: z.unknown().optional(),
   txType: z.unknown().optional(),
   tx_type: z.unknown().optional(),
+  assetName: z.unknown().optional(),
+  asset_name: z.unknown().optional(),
+  ticker: z.unknown().optional(),
+  amountMin: z.unknown().optional(),
+  amount_min: z.unknown().optional(),
   deprecatedAt: z.unknown().optional(),
   deprecated_at: z.unknown().optional(),
 });
@@ -147,12 +178,12 @@ const ReviewPayloadSchema = z.union([
 async function loadRows(db: D1Database, docId: string, payload: string | null): Promise<DocRows> {
   const txs = await all<TxRow>(
     db,
-    "SELECT id, tx_date, tx_type, deprecated_at, source FROM transactions WHERE doc_id = ? ORDER BY id",
+    "SELECT id, tx_date, tx_type, asset_name, ticker, amount_min, deprecated_at, source FROM transactions WHERE doc_id = ? ORDER BY id",
     [docId],
   );
   const live = txs.filter((t) => t.deprecated_at == null);
   const deprecatedIds = new Set(txs.filter((t) => t.deprecated_at != null).map((t) => t.id));
-  const stored = live.map((t) => rowKey(t.tx_date, t.tx_type));
+  const stored = live.map((t) => rowKey(t.tx_date, t.tx_type, t.asset_name, t.ticker, t.amount_min));
 
   let parsedRows: RowKey[] = [];
   let malformed = false;
@@ -178,7 +209,10 @@ async function loadRows(db: D1Database, docId: string, payload: string | null): 
           ) {
             removedDeprecated += 1;
           } else {
-            parsedRows.push(rowKey(row.txDate ?? row.tx_date, row.txType ?? row.tx_type));
+            parsedRows.push(rowKey(
+              row.txDate ?? row.tx_date, row.txType ?? row.tx_type,
+              row.assetName ?? row.asset_name, row.ticker, row.amountMin ?? row.amount_min,
+            ));
           }
         }
       }
@@ -206,10 +240,30 @@ async function loadRows(db: D1Database, docId: string, payload: string | null): 
   };
 }
 
-function measure(paper: RowKey[], sibling: Set<string>): { matched: number; containment: number } {
+/** Count electronic rows per key so each one can back at most one paper row. */
+function keyCounts(rows: RowKey[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const key of rows) {
+    if (key !== null) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Multiset containment: a paper row matches only while an unused electronic
+ * row with the same key remains, so five same-day purchases on paper need five
+ * same-day purchases in the electronic filing.
+ */
+function measure(paper: RowKey[], sibling: Map<string, number>): { matched: number; containment: number } {
+  const remaining = new Map(sibling);
   let matched = 0;
   for (const key of paper) {
-    if (key !== null && sibling.has(key)) matched += 1;
+    if (key === null) continue;
+    const left = remaining.get(key) ?? 0;
+    if (left > 0) {
+      remaining.set(key, left - 1);
+      matched += 1;
+    }
   }
   return { matched, containment: paper.length ? matched / paper.length : 0 };
 }
@@ -227,10 +281,11 @@ interface SiblingRow {
   payload: string | null;
   resolved: number | null;
   resolution_kind: string | null;
+  ingest_status: string | null;
 }
 
 const SIBLING_SQL = `
-SELECT f.doc_id, rq.payload, rq.resolved, rq.resolution_kind
+SELECT f.doc_id, rq.payload, rq.resolved, rq.resolution_kind, f.ingest_status
   FROM filings f
   LEFT JOIN review_queue rq ON rq.doc_id = f.doc_id
  WHERE f.chamber = 'house'
@@ -245,6 +300,11 @@ SELECT f.doc_id, rq.payload, rq.resolved, rq.resolution_kind
 function eligibleSibling(s: SiblingRow): boolean {
   return HOUSE_ID.test(s.doc_id)
     && !isPaperCopyDocId(s.doc_id)
+    // Only a published electronic filing with no open review can stand in for
+    // the paper trades.  Reconciliation can mark a filing persisted while its
+    // review is still open, and that review could still be rejected later.
+    && s.ingest_status === 'persisted'
+    && s.resolved !== 0
     // A rejected electronic filing cannot preserve the paper document's trades.
     && !(s.resolved === 1 && (s.resolution_kind === 'rejected' || s.resolution_kind === 'orphan_deleted'));
 }
@@ -291,7 +351,7 @@ export async function closePaperCopyIfDuplicate(
   let bestContainment = 0;
   for (const sibling of candidates) {
     const electronic = await loadRows(env.DB, sibling.doc_id, sibling.payload);
-    const keys = new Set(electronic.selected.filter((k): k is string => k !== null));
+    const keys = keyCounts(electronic.selected);
     if (keys.size === 0) continue;
     const { matched, containment } = measure(paper.selected, keys);
     bestContainment = Math.max(bestContainment, containment);
@@ -306,6 +366,7 @@ export async function closePaperCopyIfDuplicate(
     if (
       !freshSibling || !eligibleSibling(freshSibling)
       || freshSibling.payload !== sibling.payload
+      || freshSibling.ingest_status !== sibling.ingest_status
       || freshPaper.snapshot !== paper.snapshot
     ) return skip('changed');
     const freshElectronic = await loadRows(env.DB, sibling.doc_id, freshSibling.payload);
@@ -324,10 +385,12 @@ export async function closePaperCopyIfDuplicate(
             SELECT 1 FROM filings sf
              WHERE sf.doc_id = ? AND sf.chamber = 'house'
                AND sf.filer_id = ? AND sf.filed_date = ?
+               AND sf.ingest_status = 'persisted'
                AND NOT EXISTS (
                  SELECT 1 FROM review_queue sr
-                  WHERE sr.doc_id = sf.doc_id AND sr.resolved = 1
-                    AND sr.resolution_kind IN ('rejected', 'orphan_deleted')
+                  WHERE sr.doc_id = sf.doc_id
+                    AND (sr.resolved = 0
+                      OR (sr.resolved = 1 AND sr.resolution_kind IN ('rejected', 'orphan_deleted')))
                )
           )`;
     const guardParams: SqlParam[] = [
