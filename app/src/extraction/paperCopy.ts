@@ -61,23 +61,25 @@ export async function findElectronicOriginal(
 
   // The e-filed original can carry the prior year in its DocID when the
   // printout is delivered after New Year, so match on the numeric id alone.
+  // Filer match is in SQL so a same-numbered doc of another filer under a
+  // different year prefix can never hide the real original.
   const original = await get<FilingFilerRow>(
     db,
     `SELECT doc_id, filer_id FROM filings
-      WHERE chamber = 'house' AND doc_id LIKE 'H-%-' || ?
+      WHERE chamber = 'house' AND doc_id LIKE 'H-%-' || ? AND filer_id = ? AND doc_id <> ?
       ORDER BY doc_id DESC LIMIT 1`,
-    [printed],
+    [printed, paper.filer_id, paperDocId],
   );
-  if (!original || original.doc_id === paperDocId) return null;
-  if (!original.filer_id || original.filer_id !== paper.filer_id) return null;
-  return original.doc_id;
+  return original?.doc_id ?? null;
 }
 
 /**
  * Close a paper copy's review row as rejected with an explicit duplicate
  * reason.  Opens the review row first when none is open so the close is
- * visible in the queue history.  Returns false when nothing was closed (the
- * row was resolved by someone else meanwhile).
+ * visible in the queue history.  Returns false when nothing was closed: the
+ * row was resolved by someone else meanwhile, or the paper doc is already
+ * persisted or has live rows (a published filing is never downgraded to a
+ * rejected duplicate here; that needs a human unpublish).
  */
 export async function closePaperCopyDuplicate(
   db: D1Database,
@@ -87,19 +89,26 @@ export async function closePaperCopyDuplicate(
 ): Promise<boolean> {
   const nowIso = new Date().toISOString();
   const reason = `${PAPER_COPY_REASON_PREFIX}${originalDocId}`;
+  // Every statement re-checks "not persisted, no live rows" so the batch is
+  // a no-op for a filing that was published meanwhile.
+  const notPublished = `NOT EXISTS (SELECT 1 FROM transactions
+        WHERE doc_id = ? AND deprecated_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM filings
+        WHERE doc_id = ? AND ingest_status = 'persisted')`;
   const results = await batch(db, [
     [
       `INSERT INTO review_queue (doc_id, reason, created_at, resolved)
        SELECT ?, ?, ?, 0
-        WHERE NOT EXISTS (SELECT 1 FROM review_queue WHERE doc_id = ?)`,
-      [paperDocId, reason, nowIso, paperDocId],
+        WHERE NOT EXISTS (SELECT 1 FROM review_queue WHERE doc_id = ?)
+          AND ${notPublished}`,
+      [paperDocId, reason, nowIso, paperDocId, paperDocId, paperDocId],
     ],
     [
       `UPDATE filings SET ingest_status = 'error', error = ?
         WHERE doc_id = ? AND EXISTS (
           SELECT 1 FROM review_queue WHERE doc_id = ? AND resolved = 0
-        )`,
-      [reason, paperDocId, paperDocId],
+        ) AND ${notPublished}`,
+      [reason, paperDocId, paperDocId, paperDocId, paperDocId],
     ],
     [
       `UPDATE review_queue
@@ -109,8 +118,8 @@ export async function closePaperCopyDuplicate(
               resolution_reason = ?,
               resolved_at = ?,
               review_revision = COALESCE(review_revision, 1) + 1
-        WHERE doc_id = ? AND resolved = 0`,
-      [reason, reason, nowIso, paperDocId],
+        WHERE doc_id = ? AND resolved = 0 AND ${notPublished}`,
+      [reason, reason, nowIso, paperDocId, paperDocId, paperDocId],
     ],
   ]);
   if ((results[results.length - 1]?.meta?.changes ?? 0) === 0) return false;
