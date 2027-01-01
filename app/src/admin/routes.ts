@@ -57,6 +57,13 @@ import { HOUSE_ASSET_TYPE_NAMES } from '../shared/assetTypes.ts';
 import { setFilingFiler } from './setFilingFiler.ts';
 import { listPeerPriceState, PriceStateQuerySchema, resetNotCoveredPeerPrices, resetTerminalPeerPrices, ResetTerminalBodySchema } from './peerPriceState.ts';
 import { listIngestionDecisions, recordIngestionDecision } from '../shared/ingestionDecisions.ts';
+import { closePaperCopyDuplicate, findElectronicOriginal } from '../extraction/paperCopy.ts';
+
+/** Optional admin-stated reject reason: blank/null/absent -> '', else 5-500 chars. */
+const REJECT_RESOLUTION_REASON_SCHEMA = z
+  .union([z.string(), z.null(), z.undefined()])
+  .transform((v) => (typeof v === 'string' ? v.trim() : ''))
+  .pipe(z.union([z.literal(''), z.string().min(5).max(500)]));
 import { activeWindow, effectiveInterval, getConfig, setConfig } from '../shared/config.ts';
 import { uuid } from '../shared/ids.ts';
 import { runCommitteeSync } from '../enrichment/committeeSync.ts';
@@ -3652,13 +3659,16 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       return c.json({ error: 'review item changed; reload it before deciding' }, 409);
     }
 
-    const duplicateOf = body.duplicateOf;
+    const duplicateParse = z.object({
+      duplicateOf: z.string().refine((v) => v.trim().length > 0).optional(),
+    }).safeParse({ duplicateOf: body.duplicateOf });
+    if (!duplicateParse.success) {
+      return c.json({ error: 'duplicateOf must be a non-empty document id' }, 400);
+    }
+    const duplicateOf = duplicateParse.data.duplicateOf;
     if (duplicateOf !== undefined) {
       if (decision !== 'reject') {
         return c.json({ error: 'duplicateOf is only valid for a reject decision' }, 400);
-      }
-      if (typeof duplicateOf !== 'string' || !duplicateOf.trim()) {
-        return c.json({ error: 'duplicateOf must be a non-empty document id' }, 400);
       }
       if (duplicateOf === docId) {
         return c.json({ error: 'duplicateOf must differ from the rejected document' }, 400);
@@ -3673,9 +3683,23 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
 
     if (decision === 'reject') {
       const nowIso = new Date().toISOString();
-      const rejectionReason = typeof duplicateOf === 'string'
+      // An admin may state why (e.g. "duplicate_paper_copy_of:H-2026-20035402");
+      // otherwise the queue reason stands in.  A stated reason replaces the
+      // queue reason so the close never reads as an extraction failure.
+      // null / blank / absent all mean "not given" (older clients send an
+      // empty form field); a given reason must be 5-500 characters.
+      if (duplicateOf !== undefined && body.resolutionReason != null
+        && !(typeof body.resolutionReason === 'string' && body.resolutionReason.trim() === '')) {
+        return c.json({ error: 'send either duplicateOf or resolutionReason, not both' }, 400);
+      }
+      const reasonParse = REJECT_RESOLUTION_REASON_SCHEMA.safeParse(body.resolutionReason);
+      if (!reasonParse.success) {
+        return c.json({ error: 'resolutionReason must be 5-500 characters when given' }, 400);
+      }
+      const statedReason = reasonParse.data;
+      const rejectionReason = duplicateOf !== undefined
         ? paperCopyDuplicateReason(duplicateOf)
-        : `rejected: ${review.reason ?? 'rejected by admin'}`;
+        : `rejected: ${statedReason || review.reason || 'rejected by admin'}`;
       const rejectResults = await batch(c.env.DB, [
         [
           `UPDATE transactions
@@ -3717,7 +3741,7 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
           action: 'rejected',
           source: 'admin',
           actor: adminActor(c),
-          reason: typeof duplicateOf === 'string' ? rejectionReason : (review.reason ?? 'rejected'),
+          reason: duplicateOf !== undefined ? rejectionReason : (statedReason || review.reason || 'rejected'),
           payload: {
             reviewCreatedAt: review.created_at,
             reviewPayload: review.payload ? safeJson(review.payload) : null,
@@ -8124,6 +8148,28 @@ async function recordScanReaderResult(
           noRows: true,
           txCount: 0,
         });
+      }
+
+      // A zero-row read of a House paper scan whose pages print an e-filed
+      // Filing ID we already hold for the same filer is a hand-delivered
+      // printout of that e-filed PTR (H-2026-9116458 = H-2026-20035402).
+      // Close it as a named duplicate instead of parking it as an extraction
+      // failure, and never publish its rows next to the original's.
+      if (parsedTx.length === 0 && body.printedFilingId !== undefined) {
+        const originalDocId = await findElectronicOriginal(c.env.DB, docId, body.printedFilingId);
+        if (originalDocId) {
+          const closed = await closePaperCopyDuplicate(c.env.DB, docId, originalDocId, workerId);
+          await recordScanReaderResult(c.env, docId, txSource, workerId, 'duplicate_paper_copy');
+          return c.json({
+            ok: true,
+            docId,
+            published: false,
+            needsReview: !closed,
+            duplicateOf: originalDocId,
+            closed,
+            txCount: 0,
+          });
+        }
       }
 
       const filingRow = await loadFilingRow(c.env, docId);

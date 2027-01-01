@@ -1,8 +1,9 @@
 /**
  * Close open House paper-scan reviews that are printouts of an electronic PTR
- * filed by the same member on the same day. The electronic sibling and its
+ * filed by the same member on the same day.  The electronic sibling and its
  * publish limits are never modified.
  */
+import { z } from 'zod';
 import type { Env } from '../shared/types.ts';
 import { all, batch, get, type SqlParam } from '../shared/db.ts';
 import { recordIngestionDecision } from '../shared/ingestionDecisions.ts';
@@ -107,10 +108,10 @@ function normalizeType(value: unknown): string | null {
 }
 
 /**
- * Match on (tx_date, tx_type). Candidates are already restricted to the same
+ * Match on (tx_date, tx_type).  Candidates are already restricted to the same
  * filer and filing date, and this pair preserves the direction and timing of
- * each trade. Scanned asset names, tickers and amounts are frequently mangled
- * by OCR, so requiring them to match would hide genuine paper copies. Rows
+ * each trade.  Scanned asset names, tickers and amounts are frequently mangled
+ * by OCR, so requiring them to match would hide genuine paper copies.  Rows
  * with a missing or invalid date or type never match but still count in the
  * denominator, so unreadable OCR cannot inflate containment.
  */
@@ -119,6 +120,29 @@ function rowKey(date: unknown, type: unknown): RowKey {
   const t = normalizeType(type);
   return d && t ? d + '|' + t : null;
 }
+
+const PayloadRowSchema = z.object({
+  id: z.unknown().optional(),
+  txDate: z.unknown().optional(),
+  tx_date: z.unknown().optional(),
+  txType: z.unknown().optional(),
+  tx_type: z.unknown().optional(),
+  deprecatedAt: z.unknown().optional(),
+  deprecated_at: z.unknown().optional(),
+});
+const PayloadRowsSchema = z.array(z.unknown().transform((entry) => {
+  const row = PayloadRowSchema.safeParse(entry);
+  return row.success ? row.data : null;
+}));
+const ReviewPayloadSchema = z.union([
+  PayloadRowsSchema,
+  z.object({
+    transactions: PayloadRowsSchema.nullish(),
+    truncated: z.boolean().nullish(),
+    transactionCount: z.number().int().nonnegative().nullish(),
+    resolvedBy: z.unknown().optional(),
+  }),
+]);
 
 async function loadRows(db: D1Database, docId: string, payload: string | null): Promise<DocRows> {
   const txs = await all<TxRow>(
@@ -137,34 +161,26 @@ async function loadRows(db: D1Database, docId: string, payload: string | null): 
   let removedDeprecated = 0;
   if (payload != null && payload !== '') {
     try {
-      const parsed = JSON.parse(payload) as unknown;
-      let list: unknown = parsed;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const obj = parsed as Record<string, unknown>;
-        list = obj.transactions ?? [];
-        truncated = obj.truncated === true;
-        if (typeof obj.transactionCount === 'number' && Number.isFinite(obj.transactionCount)) {
-          declaredCount = obj.transactionCount;
-        }
-      } else if (!Array.isArray(parsed)) {
-        malformed = true;
-        list = [];
-      }
-      if (!Array.isArray(list)) {
+      const parsed: unknown = JSON.parse(payload);
+      const result = ReviewPayloadSchema.safeParse(parsed);
+      if (!result.success) {
         malformed = true;
       } else {
-        parsedRows = list.flatMap((entry: unknown) => {
-          if (!entry || typeof entry !== 'object') return [null];
-          const row = entry as Record<string, unknown>;
-          if (
+        const obj = Array.isArray(result.data) ? { transactions: result.data } : result.data;
+        truncated = obj.truncated ?? false;
+        declaredCount = obj.transactionCount ?? 0;
+        for (const row of obj.transactions ?? []) {
+          if (!row) {
+            parsedRows.push(null);
+          } else if (
             row.deprecatedAt != null || row.deprecated_at != null
             || (typeof row.id === 'string' && deprecatedIds.has(row.id))
           ) {
             removedDeprecated += 1;
-            return [];
+          } else {
+            parsedRows.push(rowKey(row.txDate ?? row.tx_date, row.txType ?? row.tx_type));
           }
-          return [rowKey(row.txDate ?? row.tx_date, row.txType ?? row.tx_type)];
-        });
+        }
       }
     } catch {
       malformed = true;
@@ -172,7 +188,7 @@ async function loadRows(db: D1Database, docId: string, payload: string | null): 
   }
 
   // Review payloads can be capped (for example at 2,000 rows); use the more
-  // complete source. On a tie, prefer the transactions table.
+  // complete source.  On a tie, prefer the transactions table.
   const selected = parsedRows.length > stored.length ? parsedRows : stored;
   const payloadComplete = !truncated
     && (declaredCount === 0 || parsedRows.length + removedDeprecated >= declaredCount);
@@ -392,15 +408,41 @@ export async function tryClosePaperCopyOnReview(env: Env, docId: string): Promis
 
 export async function reconcilePaperCopyDuplicates(
   env: Env,
-  opts: { now?: Date; signal?: AbortSignal } = {},
+  opts: { now?: Date; signal?: AbortSignal; limit?: number } = {},
 ): Promise<PaperCopyReconcileResult> {
-  const nowIso = (opts.now ?? new Date()).toISOString();
+  const now = opts.now ?? new Date();
+  const nowIso = now.toISOString();
+  const limit = Math.max(1, Math.min(Math.floor(opts.limit ?? 200), 1000));
   let scanned = 0;
   let rejected = 0;
   let cursor = '';
   const errors: string[] = [];
+  const paperSql = "(rq.doc_id GLOB 'H-[0-9][0-9][0-9][0-9]-911[0-9][0-9][0-9][0-9]' "
+    + "OR rq.doc_id GLOB 'H-[0-9][0-9][0-9][0-9]-822[0-9][0-9][0-9][0-9]')";
+  const count = await get<{ n: number }>(
+    env.DB,
+    "SELECT COUNT(*) AS n FROM review_queue rq WHERE rq.resolved = 0 AND " + paperSql,
+    [],
+  );
+  const total = Number(count?.n ?? 0);
+  if (total === 0) return { scanned: 0, rejected: 0 };
+  // Rotate through hourly windows so open documents that remain unmatched
+  // cannot starve later documents.
+  const windows = Math.ceil(total / limit);
+  const offset = (Math.floor(now.getTime() / 3_600_000) % windows) * limit;
+  if (offset > 0) {
+    const before = await get<{ doc_id: string }>(
+      env.DB,
+      "SELECT rq.doc_id FROM review_queue rq WHERE rq.resolved = 0 AND " + paperSql
+        + " ORDER BY rq.doc_id LIMIT 1 OFFSET ?",
+      [offset - 1],
+    );
+    cursor = before?.doc_id ?? '';
+  }
   for (;;) {
     if (opts.signal?.aborted) throw new Error('autonomy sweeps aborted');
+    if (scanned >= limit) break;
+    const pageSize = Math.min(PAGE_SIZE, limit - scanned);
     const page = await all<{ doc_id: string }>(
       env.DB,
       `SELECT rq.doc_id
@@ -411,7 +453,7 @@ export async function reconcilePaperCopyDuplicates(
           AND rq.doc_id > ?
         ORDER BY rq.doc_id
         LIMIT ?`,
-      [cursor, PAGE_SIZE],
+      [cursor, pageSize],
     );
     for (const row of page) {
       if (opts.signal?.aborted) throw new Error('autonomy sweeps aborted');
@@ -423,7 +465,7 @@ export async function reconcilePaperCopyDuplicates(
         errors.push(row.doc_id + ': ' + (err as Error).message);
       }
     }
-    if (page.length < PAGE_SIZE) break;
+    if (page.length < pageSize) break;
     cursor = page[page.length - 1].doc_id;
   }
   if (errors.length) throw new Error(errors.join('; '));

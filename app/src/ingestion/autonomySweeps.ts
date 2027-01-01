@@ -1440,7 +1440,7 @@ export async function runAutonomySweeps(
   // Close House paper scans that are printouts of a same-day electronic PTR.
   try {
     throwIfAborted();
-    result.paperCopyDuplicates = await reconcilePaperCopyDuplicates(env, { now, signal: opts.signal });
+    result.paperCopyDuplicates = await reconcilePaperCopyDuplicates(env, { now, signal: opts.signal, limit: 200 });
   } catch (err) {
     errors.push(`paperCopyDuplicates: ${(err as Error).message}`);
   }
