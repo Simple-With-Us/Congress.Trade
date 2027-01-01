@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Env } from '../../shared/types.ts';
 import { SenateHttpError, SenateProxyEgressError } from '../senateEdgeDeny.ts';
 import { withSenateEfdTransport } from '../senateSource.ts';
+import { HouseIndexNotPublishedError } from '../houseIndexErrors.ts';
 
 const mocks = vi.hoisted(() => ({
   fetchHouseIndex: vi.fn(),
@@ -628,6 +629,84 @@ describe('runWatcher', () => {
       expect.objectContaining({ docId: 'H-2026-30000001' }),
     ]));
     expect(kvPuts.map(([key]) => key)).toContain('last_poll:house');
+  });
+
+  it('treats a January 404 for the current-year ZIP as not published: polls the prior year and succeeds', async () => {
+    const NEW_YEAR = new Date('2027-01-01T11:00:00.000Z'); // Jan 1, 6:00 ET
+    const { env, kvPuts, queueSends } = fakeEnv({}, {}, {
+      // Throttle stamp from 10 min ago must NOT skip the prior-year fetch
+      // while the current-year index is missing.
+      'house_prior_year:last_fetch_at': new Date(NEW_YEAR.getTime() - 10 * 60_000).toISOString(),
+    });
+    mocks.fetchHouseIndex.mockImplementation(async (year: number) => {
+      if (year === 2027) throw new HouseIndexNotPublishedError('2027', 'https://x/2027FD.ZIP');
+      return [housePtr('29990001')];
+    });
+    mocks.pollHouseLiveSearch.mockResolvedValue([]);
+    mocks.fetchSenatePtrFilings.mockResolvedValue([]);
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      await runWatcher(env, NEW_YEAR);
+    } finally {
+      info.mockRestore();
+    }
+    expect(mocks.fetchHouseIndex.mock.calls.map((c) => c[0])).toEqual([2027, 2026]);
+    expect(queueSends).toEqual(expect.arrayContaining([expect.objectContaining({ docId: 'H-2026-29990001' })]));
+    expect(kvPuts.map(([key]) => key)).toContain('last_poll:house');
+  });
+
+  it('fails the House poll when the current-year ZIP is missing AND the prior-year fetch fails', async () => {
+    const NEW_YEAR = new Date('2027-01-01T11:00:00.000Z');
+    const { env, kvPuts } = fakeEnv();
+    mocks.fetchHouseIndex.mockImplementation(async (year: number) => {
+      if (year === 2027) throw new HouseIndexNotPublishedError('2027', 'https://x/2027FD.ZIP');
+      throw new Error('prior-year ZIP 500');
+    });
+    mocks.pollHouseLiveSearch.mockResolvedValue([]);
+    mocks.fetchSenatePtrFilings.mockResolvedValue([]);
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await runWatcher(env, NEW_YEAR).catch(() => {});
+    } finally {
+      info.mockRestore(); warn.mockRestore(); error.mockRestore();
+    }
+    expect(kvPuts.map(([key]) => key)).not.toContain('last_poll:house');
+  });
+
+  it('fails the House poll on a current-year 404 after the overlap window', async () => {
+    const { env, kvPuts } = fakeEnv();
+    mocks.fetchHouseIndex.mockImplementation(async (year: number) => {
+      if (year === 2027) throw new HouseIndexNotPublishedError('2027', 'https://x/2027FD.ZIP');
+      return [housePtr('29990001')];
+    });
+    mocks.pollHouseLiveSearch.mockResolvedValue([]);
+    mocks.fetchSenatePtrFilings.mockResolvedValue([]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await runWatcher(env, new Date('2027-01-20T15:00:00.000Z')).catch(() => {});
+    } finally {
+      warn.mockRestore(); error.mockRestore();
+    }
+    expect(mocks.fetchHouseIndex.mock.calls.map((c) => c[0])).toEqual([2027]);
+    expect(kvPuts.map(([key]) => key)).not.toContain('last_poll:house');
+  });
+
+  it('keeps a current-year 404 outside January a failure', async () => {
+    const { env, kvPuts } = fakeEnv();
+    mocks.fetchHouseIndex.mockRejectedValue(new HouseIndexNotPublishedError('2026', 'https://x/2026FD.ZIP'));
+    mocks.pollHouseLiveSearch.mockResolvedValue([]);
+    mocks.fetchSenatePtrFilings.mockResolvedValue([]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await runWatcher(env, new Date('2026-07-04T15:00:00.000Z')).catch(() => {});
+    } finally {
+      warn.mockRestore(); error.mockRestore();
+    }
+    expect(kvPuts.map(([key]) => key)).not.toContain('last_poll:house');
   });
 
   // --- House live-search failure visibility --------------------------------

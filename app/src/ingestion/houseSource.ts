@@ -29,6 +29,7 @@
  * direct fails.  Not Mac-only.  Senate eFD is the exception (relay-first).
  */
 
+import { HouseIndexNotPublishedError, isHouseIndexNotPublished } from './houseIndexErrors.ts';
 import { unzipSync } from 'fflate';
 import { BROWSER_HEADERS, CookieJar, delay } from './senateSource.ts';
 import { trackedFetch } from '../shared/thirdPartyTelemetry.ts';
@@ -170,6 +171,8 @@ export async function fetchHouseIndex(
     }, { service: 'filing-discovery', operation: 'fetch-house-bulk-index' }, opts.fetchImpl);
     if (res.ok) {
       zipBytes = new Uint8Array(await res.arrayBuffer());
+    } else if (res.status === 404) {
+      directError = new HouseIndexNotPublishedError(String(year), url);
     } else {
       directError = new Error(`house bulk zip ${url} -> HTTP ${res.status}`);
     }
@@ -179,14 +182,25 @@ export async function fetchHouseIndex(
   }
 
   if (!zipBytes && relayUrl) {
-    const relayRes = await trackedFetch(`${relayUrl.replace(/\/$/, '')}/fetch-house`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url, responseType: 'bytes' }),
-      signal: opts.signal,
-    }, { service: 'filing-discovery', operation: 'fetch-house-bulk-index-relay' }, opts.fetchImpl);
+    let relayRes: Response;
+    try {
+      relayRes = await trackedFetch(`${relayUrl.replace(/\/$/, '')}/fetch-house`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url, responseType: 'bytes' }),
+        signal: opts.signal,
+      }, { service: 'filing-discovery', operation: 'fetch-house-bulk-index-relay' }, opts.fetchImpl);
+    } catch (err) {
+      // Keep the direct error (a typed 404 stays typed) over a relay blip.
+      if (opts.signal?.aborted) throw err;
+      throw directError ?? err;
+    }
     if (relayRes.ok) {
       zipBytes = new Uint8Array(await relayRes.arrayBuffer());
+    } else if (isHouseIndexNotPublished(directError)) {
+      throw directError;
+    } else if (relayRes.status === 404) {
+      throw new HouseIndexNotPublishedError(String(year), url);
     } else {
       throw directError ?? new Error(`house bulk zip ${url} -> HTTP ${relayRes.status}`);
     }
