@@ -5,6 +5,7 @@
  * autopilot halts, and transaction data freshness.
  */
 
+import { collectHouseCurrentYearFreshnessCheck } from '../ingestion/houseCurrentYearFreshness.ts';
 import type { Env } from './types.ts';
 import {
   OGE_TEXT_UNREADABLE_DECISION_ACTION } from './ingestionDecisions.ts';
@@ -2229,7 +2230,10 @@ export async function checkPipelineHealth(
   const emptyFetchCheck = (precomputed.emptyFetch ?? await collectEmptyFetchHandoffCheck(env, now)).check;
   // Subscriber alert pause: never let CT_DELIVERY_MODE sit off silently.
   const deliveryModeCheck = await collectDeliveryModeCheck(env, now);
-  const checks = [...evaluated.checks, stPeerCheck, stInboundCheck, emptyFetchCheck, deliveryModeCheck];
+  // Current-year House freshness (CT-2534): separate from polling_house, which
+  // stays ok while the prior-year index keeps the January poll succeeding.
+  const houseCurrentYearCheck = await collectHouseCurrentYearFreshnessCheck(env, now);
+  const checks = [...evaluated.checks, stPeerCheck, stInboundCheck, emptyFetchCheck, deliveryModeCheck, houseCurrentYearCheck];
   let status: PipelineStatus = 'ok';
   for (const c of checks) {
     status = worstStatus(status, c.status);

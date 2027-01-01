@@ -1263,3 +1263,162 @@ describe('bulk-window discovery alert', () => {
     expect(inserts[0].params[inserts[0].params.length - 1]).toBe('live');
   });
 });
+
+// --- Current-year House freshness (CT-2534) ---------------------------------
+describe('House current-year freshness', () => {
+  const NEW_YEAR = new Date('2027-01-01T11:00:00.000Z'); // Jan 1, 6:00 ET
+  const DEGRADED = 'house_current_year:degraded';
+  const LAST_OK = 'house_current_year:last_success_at';
+  const PRIOR_DOC = 'H-2026-29990001';
+
+  function missing2027Prior200() {
+    mocks.fetchHouseIndex.mockImplementation(async (year: number) => {
+      if (year === 2027) throw new HouseIndexNotPublishedError('2027', 'https://x/2027FD.ZIP');
+      return [housePtr('29990001')];
+    });
+    mocks.fetchSenatePtrFilings.mockResolvedValue([]);
+  }
+
+  function quietConsole() {
+    const spies = (['info', 'warn', 'error'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
+    return () => spies.forEach((s) => s.mockRestore());
+  }
+
+  const live2027Row = {
+    pipelineDocId: 'H-2027-20000001',
+    sourceUrl: 'https://example.test/2027-20000001.pdf',
+    filingDate: '',
+    first: 'Jane', last: 'Smith', stateDst: 'CA01', isPtr: true,
+  };
+
+  it('404 current year + prior year 200 + live search failed: degraded, poll succeeds, 2026 rows enqueued', async () => {
+    const { env, kv, queueSends } = fakeEnv();
+    missing2027Prior200();
+    mocks.pollHouseLiveSearch.mockRejectedValue(new Error('live blocked'));
+    const restore = quietConsole();
+    try {
+      await runWatcher(env, NEW_YEAR);
+    } finally {
+      restore();
+    }
+    expect(queueSends).toEqual(expect.arrayContaining([expect.objectContaining({ docId: PRIOR_DOC })]));
+    expect(kv.get('last_poll:house')).toBeDefined();
+    expect(JSON.parse(kv.get(DEGRADED)!)).toEqual({
+      year: 2027, reason: 'live_search_failed', since: NEW_YEAR.toISOString(),
+    });
+    expect(kv.get(LAST_OK)).toBeUndefined();
+  });
+
+  it('404 current year + prior year 200 + live search disabled: degraded, poll succeeds, 2026 rows enqueued', async () => {
+    const { env, kv, queueSends } = fakeEnv({ HOUSE_LIVE_SEARCH_ENABLED: 'false' });
+    missing2027Prior200();
+    const restore = quietConsole();
+    try {
+      await runWatcher(env, NEW_YEAR);
+    } finally {
+      restore();
+    }
+    expect(mocks.pollHouseLiveSearch).not.toHaveBeenCalled();
+    expect(queueSends).toEqual(expect.arrayContaining([expect.objectContaining({ docId: PRIOR_DOC })]));
+    expect(kv.get('last_poll:house')).toBeDefined();
+    expect(JSON.parse(kv.get(DEGRADED)!)).toMatchObject({ year: 2027, reason: 'live_search_disabled' });
+    expect(kv.get(LAST_OK)).toBeUndefined();
+  });
+
+  it('a live response with 0 rows does not clear degraded and does not set last success', async () => {
+    const since = '2027-01-01T06:00:00.000Z';
+    const { env, kv, queueSends } = fakeEnv({}, {}, {
+      [DEGRADED]: JSON.stringify({ year: 2027, reason: 'live_search_failed', since }),
+    });
+    missing2027Prior200();
+    mocks.pollHouseLiveSearch.mockResolvedValue([]);
+    const restore = quietConsole();
+    try {
+      await runWatcher(env, NEW_YEAR);
+    } finally {
+      restore();
+    }
+    expect(queueSends).toEqual(expect.arrayContaining([expect.objectContaining({ docId: PRIOR_DOC })]));
+    expect(JSON.parse(kv.get(DEGRADED)!)).toEqual({ year: 2027, reason: 'live_search_failed', since });
+    expect(kv.get(LAST_OK)).toBeUndefined();
+  });
+
+  it('a live response with 0 rows and no prior degraded status records degraded (reachability only)', async () => {
+    const { env, kv } = fakeEnv();
+    missing2027Prior200();
+    mocks.pollHouseLiveSearch.mockResolvedValue([]);
+    const restore = quietConsole();
+    try {
+      await runWatcher(env, NEW_YEAR);
+    } finally {
+      restore();
+    }
+    expect(JSON.parse(kv.get(DEGRADED)!)).toMatchObject({ year: 2027, reason: 'live_search_zero_rows' });
+    expect(kv.get(LAST_OK)).toBeUndefined();
+  });
+
+  it('recovers when live search returns current-year rows: degraded cleared, last success updated', async () => {
+    const { env, kv, queueSends } = fakeEnv({}, {}, {
+      [DEGRADED]: JSON.stringify({ year: 2027, reason: 'live_search_zero_rows', since: '2027-01-01T06:00:00.000Z' }),
+    });
+    missing2027Prior200();
+    mocks.pollHouseLiveSearch.mockResolvedValue([live2027Row]);
+    const restore = quietConsole();
+    try {
+      await runWatcher(env, NEW_YEAR);
+    } finally {
+      restore();
+    }
+    expect(queueSends).toEqual(expect.arrayContaining([expect.objectContaining({ docId: 'H-2027-20000001' })]));
+    expect(kv.get(DEGRADED)).toBeUndefined();
+    expect(JSON.parse(kv.get(LAST_OK)!)).toEqual({ year: 2027, at: NEW_YEAR.toISOString() });
+  });
+
+  it('recovers when the current-year bulk index returns 200: degraded cleared, last success updated, index remembered', async () => {
+    const { env, kv } = fakeEnv({}, {}, {
+      [DEGRADED]: JSON.stringify({ year: 2027, reason: 'live_search_disabled', since: '2027-01-01T06:00:00.000Z' }),
+    });
+    mocks.fetchHouseIndex.mockResolvedValue([]);
+    mocks.pollHouseLiveSearch.mockResolvedValue([]);
+    mocks.fetchSenatePtrFilings.mockResolvedValue([]);
+    await runWatcher(env, NEW_YEAR);
+    expect(kv.get(DEGRADED)).toBeUndefined();
+    expect(JSON.parse(kv.get(LAST_OK)!)).toEqual({ year: 2027, at: NEW_YEAR.toISOString() });
+    expect(kv.get('house_index_seen:2027')).toBe(NEW_YEAR.toISOString());
+  });
+
+  it('live search with a stale last success marks current-year degraded', async () => {
+    const staleAt = new Date(NEW_YEAR.getTime() - 30 * 3600_000).toISOString();
+    const { env, kv } = fakeEnv({}, {}, {
+      [LAST_OK]: JSON.stringify({ year: 2027, at: staleAt }),
+    });
+    missing2027Prior200();
+    mocks.pollHouseLiveSearch.mockResolvedValue([]);
+    const restore = quietConsole();
+    try {
+      await runWatcher(env, NEW_YEAR);
+    } finally {
+      restore();
+    }
+    expect(JSON.parse(kv.get(DEGRADED)!)).toMatchObject({ year: 2027, reason: 'stale_last_success' });
+    expect(JSON.parse(kv.get(LAST_OK)!)).toEqual({ year: 2027, at: staleAt });
+  });
+
+  it('a seen current-year index reverting to 404 enqueues the 2026 rows and marks degraded seen_index_reverted_404', async () => {
+    const { env, kv, queueSends } = fakeEnv({}, {}, {
+      'house_index_seen:2027': '2027-01-03T15:00:00.000Z',
+    });
+    missing2027Prior200();
+    mocks.pollHouseLiveSearch.mockResolvedValue([]);
+    const restore = quietConsole();
+    try {
+      await runWatcher(env, new Date('2027-01-05T15:00:00.000Z'));
+    } finally {
+      restore();
+    }
+    expect(mocks.fetchHouseIndex.mock.calls.map((c) => c[0])).toEqual([2027, 2026]);
+    expect(queueSends).toEqual(expect.arrayContaining([expect.objectContaining({ docId: PRIOR_DOC })]));
+    expect(kv.get('last_poll:house')).toBeDefined();
+    expect(JSON.parse(kv.get(DEGRADED)!)).toMatchObject({ year: 2027, reason: 'seen_index_reverted_404' });
+  });
+});
