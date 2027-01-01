@@ -36,6 +36,7 @@ import {
 } from './probeSchedule.ts';
 import { logProbeCadence, type ProbeCadenceAuthority } from './probeCadenceLog.ts';
 import { fetchHouseIndex, pollHouseLiveSearch } from './houseSource.ts';
+import { isEtJanuary, isHouseIndexNotPublished } from './houseIndexErrors.ts';
 import { applyHouseFiledDateIfMissing, normalizeHouseFilingDateToIso } from './houseFiledDate.ts';
 import {
   fetchSenatePtrFilings,
@@ -732,7 +733,21 @@ async function pollHouse(
     new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric' }).format(now),
   );
   const houseRelayUrl = env.HOUSE_RELAY_URL || env.INGEST_RELAY_URL;
-  const all = await fetchHouseIndex(year, { relayUrl: houseRelayUrl, signal });
+  // NEW-YEAR GAP: the Clerk publishes {YEAR}FD.ZIP only after the first
+  // filing of the year is indexed, so on Jan 1 (and often for days after) the
+  // current-year ZIP is HTTP 404.  In January that is "not published yet",
+  // not an outage: poll the prior-year index (required to succeed, unthrottled)
+  // plus live search instead of failing every House poll until it appears.
+  let currentYearMissing = false;
+  let all: Awaited<ReturnType<typeof fetchHouseIndex>>;
+  try {
+    all = await fetchHouseIndex(year, { relayUrl: houseRelayUrl, signal });
+  } catch (err) {
+    if (!isHouseIndexNotPublished(err) || !isEtJanuary(now)) throw err;
+    currentYearMissing = true;
+    all = [];
+    console.info(`watcher: house ${year} bulk index not published yet (HTTP 404); polling the ${year - 1} index and live search`);
+  }
   const ptrs = all.filter((f) => f.isPtr);
 
   const byDoc = new Map<string, DiscoveredFiling>();
@@ -747,11 +762,11 @@ async function pollHouse(
   // problem (including a per-source 7s timeout after current-year succeeded)
   // must not fail the current-year poll unless the outer tickSignal aborted.
   const overlapDays = await housePriorYearOverlapDays(env);
-  if (inHousePriorYearWindow(now, overlapDays)) {
+  if (currentYearMissing || inHousePriorYearWindow(now, overlapDays)) {
     try {
-      const lastIso = env.CONFIG_KV ? await env.CONFIG_KV.get(HOUSE_PRIOR_YEAR_KV_KEY) : null;
+      const lastIso = env.CONFIG_KV && !currentYearMissing ? await env.CONFIG_KV.get(HOUSE_PRIOR_YEAR_KV_KEY) : null;
       const lastMs = lastIso ? Date.parse(lastIso) : NaN;
-      if (!Number.isFinite(lastMs) || now.getTime() - lastMs >= HOUSE_PRIOR_YEAR_FETCH_INTERVAL_MS) {
+      if (currentYearMissing || !Number.isFinite(lastMs) || now.getTime() - lastMs >= HOUSE_PRIOR_YEAR_FETCH_INTERVAL_MS) {
         const prior = (await fetchHouseIndex(year - 1, { relayUrl: houseRelayUrl, signal })).filter((f) => f.isPtr);
         for (const f of prior) {
           if (!byDoc.has(f.pipelineDocId)) byDoc.set(f.pipelineDocId, { ...houseDiscovery(f), discoveredVia: 'bulk' });
@@ -759,7 +774,9 @@ async function pollHouse(
         if (env.CONFIG_KV) await env.CONFIG_KV.put(HOUSE_PRIOR_YEAR_KV_KEY, nowIso);
       }
     } catch (err) {
-      if (tickSignal?.aborted) throw err;
+      // With no current-year index, the prior-year index is the only
+      // authoritative bulk source this poll: its failure is a real failure.
+      if (tickSignal?.aborted || currentYearMissing) throw err;
       console.warn('watcher: house prior-year index poll failed (current year unaffected):', (err as Error).message);
     }
   }

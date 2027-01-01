@@ -10,6 +10,7 @@ import {
   housePtrPdfUrl,
   houseDocId,
 } from '../houseSource.ts';
+import { isHouseIndexNotPublished } from '../houseIndexErrors.ts';
 
 const FIXTURE = `<?xml version="1.0" encoding="utf-8"?>
 <FinancialDisclosure>
@@ -274,6 +275,21 @@ describe('House bulk index fetch order (server-first, relay fallback)', () => {
     expect(rows).toHaveLength(1);
     expect(calls[0]).toBe(ZIP_URL);
     expect(calls[1]).toBe(`${RELAY}/fetch-house`);
+  });
+});
+
+describe('House bulk index 404 (new year not published)', () => {
+  it('throws a typed not-published error when the Clerk ZIP is 404', async () => {
+    const fetchImpl = (async () => new Response('not found', { status: 404 })) as unknown as typeof fetch;
+    const err = await fetchHouseIndex(2027, { relayUrl: '', fetchImpl }).catch((e: unknown) => e);
+    expect(isHouseIndexNotPublished(err)).toBe(true);
+    expect((err as Error).message).toMatch(/2027FD\.ZIP -> HTTP 404/);
+  });
+
+  it('keeps other HTTP failures untyped', async () => {
+    const fetchImpl = (async () => new Response('boom', { status: 500 })) as unknown as typeof fetch;
+    const err = await fetchHouseIndex(2027, { relayUrl: '', fetchImpl }).catch((e: unknown) => e);
+    expect(isHouseIndexNotPublished(err)).toBe(false);
   });
 });
 

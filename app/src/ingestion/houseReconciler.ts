@@ -1,5 +1,6 @@
 import type { Env } from '../shared/types.ts';
 import { fetchHouseIndex } from './houseSource.ts';
+import { isEtJanuary, isHouseIndexNotPublished } from './houseIndexErrors.ts';
 import { run, all } from '../shared/db.ts';
 import { notifyAdmin } from '../alerts/notify.ts';
 import { housePriorYearOverlapDays, inHousePriorYearWindow, insertFilingIfNew } from './watcher.ts';
@@ -90,6 +91,12 @@ export async function runHouseReconciler(env: Env, now: Date): Promise<void> {
         );
       }
     } catch (err) {
+      // The current year's ZIP is 404 until the Clerk indexes the year's first
+      // filing; in January there is nothing to reconcile yet, not an outage.
+      if (isHouseIndexNotPublished(err) && y === years[0] && isEtJanuary(now)) {
+        console.info(`house reconciler: ${y} bulk index not published yet (HTTP 404); nothing to reconcile`);
+        continue;
+      }
       incomplete.push(`${y} (${(err as Error).message})`);
       console.warn(`house reconciler: ${y} could not be reconciled, year skipped:`, (err as Error).message);
     }

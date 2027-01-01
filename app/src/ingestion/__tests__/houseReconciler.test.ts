@@ -1,3 +1,4 @@
+import { HouseIndexNotPublishedError } from '../houseIndexErrors.ts';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Env } from '../../shared/types.ts';
 
@@ -128,6 +129,19 @@ describe('runHouseReconciler — New Year overlap (CT-1562)', () => {
     expect(mocks.dbRun).not.toHaveBeenCalled();
     expect(mocks.notifyAdmin).not.toHaveBeenCalled();
     expect(mocks.insertFilingIfNew).not.toHaveBeenCalled();
+  });
+
+  it('skips (does not fail) the current year when its ZIP is not published yet in January', async () => {
+    const env = fakeEnv();
+    dbByYear({ '2026': [DEC_DB], '2027': [] });
+    mocks.fetchHouseIndex.mockImplementation(async (year: number) => {
+      if (year === 2027) throw new HouseIndexNotPublishedError('2027', 'https://x/2027FD.ZIP');
+      return [DEC_BULK];
+    });
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    await expect(runHouseReconciler(env, NEW_YEAR_NOW)).resolves.toBeUndefined();
+    expect(mocks.fetchHouseIndex.mock.calls.map((c) => c[0])).toEqual([2027, 2026]);
+    expect(mocks.notifyAdmin).not.toHaveBeenCalled();
   });
 
   it('backstops a missed December filing once the prior-year index is available', async () => {

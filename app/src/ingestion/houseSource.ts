@@ -29,6 +29,7 @@
  * direct fails.  Not Mac-only.  Senate eFD is the exception (relay-first).
  */
 
+import { HouseIndexNotPublishedError } from './houseIndexErrors.ts';
 import { unzipSync } from 'fflate';
 import { BROWSER_HEADERS, CookieJar, delay } from './senateSource.ts';
 import { trackedFetch } from '../shared/thirdPartyTelemetry.ts';
@@ -170,6 +171,8 @@ export async function fetchHouseIndex(
     }, { service: 'filing-discovery', operation: 'fetch-house-bulk-index' }, opts.fetchImpl);
     if (res.ok) {
       zipBytes = new Uint8Array(await res.arrayBuffer());
+    } else if (res.status === 404) {
+      directError = new HouseIndexNotPublishedError(String(year), url);
     } else {
       directError = new Error(`house bulk zip ${url} -> HTTP ${res.status}`);
     }
