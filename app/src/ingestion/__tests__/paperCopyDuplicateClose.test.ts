@@ -76,12 +76,19 @@ describe('paperCopyDuplicateClose', () => {
       );
     }
   }
-  async function seed(paperRows = rows(10), electronicRows = rows(20)) {
+  async function publish(docId = ELECTRONIC) {
+    await exec("UPDATE filings SET ingest_status = 'persisted', error = NULL WHERE doc_id = ?", docId);
+  }
+  async function seed(paperRows = rows(10), electronicRows = rows(20), published = true) {
     await filing(PAPER);
     await filing(ELECTRONIC);
     await review(PAPER, paperRows);
     await review(ELECTRONIC, electronicRows);
+    if (published) await publish();
   }
+  const liveRows = async (docId: string) => (await one<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM transactions WHERE doc_id = ? AND deprecated_at IS NULL", docId,
+  )).n;
   const state = (docId = PAPER) => one<{
     resolved: number; resolution_kind: string | null; resolution_reason: string | null; review_revision: number;
   }>("SELECT resolved, resolution_kind, resolution_reason, review_revision FROM review_queue WHERE doc_id = ?", docId);
@@ -102,9 +109,8 @@ describe('paperCopyDuplicateClose', () => {
   });
   afterEach(() => { fileDb.close(); });
 
-  it('closes a paper copy at high containment, deprecates its rows, and audits once', async () => {
+  it('closes a paper copy fully contained in a published sibling, deprecates its rows, and audits once', async () => {
     const paper = rows(10);
-    paper[9] = { ...paper[9], txDate: '2025-12-31' };
     await seed(paper);
     await store(PAPER, paper);
     await store(ELECTRONIC, rows(20));
@@ -137,17 +143,66 @@ describe('paperCopyDuplicateClose', () => {
     expect(diagnostics.status).toBe(200);
     const body = await diagnostics.json() as { errors: Array<{ area: string; subject: string }> };
     expect(body.errors.filter((e) => e.area === 'Filing').map((e) => e.subject)).not.toContain(PAPER);
-    expect(body.errors.filter((e) => e.area === 'Filing').map((e) => e.subject)).toContain(ELECTRONIC);
 
     const failures = await admin('/review-queue?resolved=0');
     const q = await failures.json() as { totals: { ingestFailures: number } };
     expect(q.totals.ingestFailures).toBe(0);
   });
 
+  it('leaves the review open when one legitimate paper row among ten has no electronic match', async () => {
+    const paper = rows(10);
+    paper[9] = { ...paper[9], txDate: '2025-12-31' };
+    await seed(paper);
+    await store(PAPER, paper);
+    await store(ELECTRONIC, rows(20));
+    expect(await closePaperCopyIfDuplicate(makeEnv(), PAPER)).toMatchObject({
+      closed: false, reason: 'low_containment', containment: 0.9,
+    });
+    expect((await state()).resolved).toBe(0);
+    expect(await liveRows(PAPER)).toBe(10);
+    expect(await liveRows(ELECTRONIC)).toBe(20);
+    expect((await state(ELECTRONIC)).resolved).toBe(0);
+  });
+
+  it('pairs each paper row with a distinct electronic row (same-date multiplicity)', async () => {
+    const sameDay = Array.from({ length: 5 }, (_, i) => ({
+      txDate: '2026-03-02', txType: 'B', assetName: 'Distinct asset ' + i, amountMin: 1001,
+    }));
+    const electronic = [sameDay[0], ...rows(10, 'S')];
+    await seed(sameDay, electronic);
+    await store(PAPER, sameDay);
+    await store(ELECTRONIC, electronic);
+    expect(await closePaperCopyIfDuplicate(makeEnv(), PAPER)).toMatchObject({
+      closed: false, reason: 'low_containment', containment: 0.2,
+    });
+    expect(await liveRows(PAPER)).toBe(5);
+
+    await exec("DELETE FROM transactions WHERE doc_id = ?", ELECTRONIC);
+    const full = [...sameDay, ...rows(10, 'S')];
+    await exec("UPDATE review_queue SET payload = ? WHERE doc_id = ?",
+      JSON.stringify({ transactions: full, transactionCount: full.length, truncated: false }), ELECTRONIC);
+    await store(ELECTRONIC, full);
+    expect(await closePaperCopyIfDuplicate(makeEnv(), PAPER)).toMatchObject({
+      closed: true, siblingDocId: ELECTRONIC, containment: 1,
+    });
+  });
+
+  it('does not close against an unpublished or unresolved electronic sibling', async () => {
+    await seed(rows(10), rows(20), false);
+    await store(PAPER, rows(10));
+    await store(ELECTRONIC, rows(20));
+    expect(await closePaperCopyIfDuplicate(makeEnv(), PAPER)).toMatchObject({
+      closed: false, reason: 'no_sibling',
+    });
+    expect((await state()).resolved).toBe(0);
+    expect(await liveRows(PAPER)).toBe(10);
+  });
+
   it('uses the larger sibling transaction set when its review payload is truncated', async () => {
     const electronic = rows(30);
     await filing(PAPER);
     await filing(ELECTRONIC);
+    await publish();
     await review(PAPER, electronic.slice(20));
     await review(ELECTRONIC, electronic.slice(0, 20), { truncated: true, transactionCount: 30 });
     await store(ELECTRONIC, electronic);

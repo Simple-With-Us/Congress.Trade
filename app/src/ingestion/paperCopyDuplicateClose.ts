@@ -17,7 +17,10 @@ export function paperCopyDuplicateReason(siblingDocId: string): string {
 }
 
 const MIN_PAPER_ROWS = 5;
-const MIN_CONTAINMENT = 0.9;
+// Every paper row must pair with its own distinct electronic row.  A date/type
+// key is weak evidence, so a single unmatched row may be a legitimate trade
+// that exists only on paper; such documents stay open for human review.
+const MIN_CONTAINMENT = 1;
 const PAPER_ID = new RegExp('^H-[0-9]{4}-(822|911)[0-9]{4}$');
 const HOUSE_ID = new RegExp('^H-[0-9]{4}-[0-9]+$');
 const PAGE_SIZE = 100;
@@ -206,10 +209,30 @@ async function loadRows(db: D1Database, docId: string, payload: string | null): 
   };
 }
 
-function measure(paper: RowKey[], sibling: Set<string>): { matched: number; containment: number } {
+/** Count electronic rows per key so each one can back at most one paper row. */
+function keyCounts(rows: RowKey[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const key of rows) {
+    if (key !== null) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Multiset containment: a paper row matches only while an unused electronic
+ * row with the same key remains, so five same-day purchases on paper need five
+ * same-day purchases in the electronic filing.
+ */
+function measure(paper: RowKey[], sibling: Map<string, number>): { matched: number; containment: number } {
+  const remaining = new Map(sibling);
   let matched = 0;
   for (const key of paper) {
-    if (key !== null && sibling.has(key)) matched += 1;
+    if (key === null) continue;
+    const left = remaining.get(key) ?? 0;
+    if (left > 0) {
+      remaining.set(key, left - 1);
+      matched += 1;
+    }
   }
   return { matched, containment: paper.length ? matched / paper.length : 0 };
 }
@@ -227,10 +250,11 @@ interface SiblingRow {
   payload: string | null;
   resolved: number | null;
   resolution_kind: string | null;
+  ingest_status: string | null;
 }
 
 const SIBLING_SQL = `
-SELECT f.doc_id, rq.payload, rq.resolved, rq.resolution_kind
+SELECT f.doc_id, rq.payload, rq.resolved, rq.resolution_kind, f.ingest_status
   FROM filings f
   LEFT JOIN review_queue rq ON rq.doc_id = f.doc_id
  WHERE f.chamber = 'house'
@@ -245,6 +269,9 @@ SELECT f.doc_id, rq.payload, rq.resolved, rq.resolution_kind
 function eligibleSibling(s: SiblingRow): boolean {
   return HOUSE_ID.test(s.doc_id)
     && !isPaperCopyDocId(s.doc_id)
+    // Only a published electronic filing can stand in for the paper trades;
+    // an unpublished or unresolved sibling could still be rejected later.
+    && s.ingest_status === 'persisted'
     // A rejected electronic filing cannot preserve the paper document's trades.
     && !(s.resolved === 1 && (s.resolution_kind === 'rejected' || s.resolution_kind === 'orphan_deleted'));
 }
@@ -291,7 +318,7 @@ export async function closePaperCopyIfDuplicate(
   let bestContainment = 0;
   for (const sibling of candidates) {
     const electronic = await loadRows(env.DB, sibling.doc_id, sibling.payload);
-    const keys = new Set(electronic.selected.filter((k): k is string => k !== null));
+    const keys = keyCounts(electronic.selected);
     if (keys.size === 0) continue;
     const { matched, containment } = measure(paper.selected, keys);
     bestContainment = Math.max(bestContainment, containment);
@@ -306,6 +333,7 @@ export async function closePaperCopyIfDuplicate(
     if (
       !freshSibling || !eligibleSibling(freshSibling)
       || freshSibling.payload !== sibling.payload
+      || freshSibling.ingest_status !== sibling.ingest_status
       || freshPaper.snapshot !== paper.snapshot
     ) return skip('changed');
     const freshElectronic = await loadRows(env.DB, sibling.doc_id, freshSibling.payload);
@@ -324,6 +352,7 @@ export async function closePaperCopyIfDuplicate(
             SELECT 1 FROM filings sf
              WHERE sf.doc_id = ? AND sf.chamber = 'house'
                AND sf.filer_id = ? AND sf.filed_date = ?
+               AND sf.ingest_status = 'persisted'
                AND NOT EXISTS (
                  SELECT 1 FROM review_queue sr
                   WHERE sr.doc_id = sf.doc_id AND sr.resolved = 1
