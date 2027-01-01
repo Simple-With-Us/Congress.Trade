@@ -8,6 +8,7 @@ import type { Env } from '../shared/types.ts';
 import type { DurableQueueLeaseContext } from '../deno/durableQueue.ts';
 import { all, get, run, withSqliteLockRetry, type SqlParam } from '../shared/db.ts';
 import { notifyReviewQueuePublisher } from './reviewQueueNotify.ts';
+import { closedPaperCopyDuplicateSql } from '../shared/paperCopyDuplicate.ts';
 import {
   alreadyPublishedPredicate,
   isFilingAlreadyPublished,
@@ -46,6 +47,7 @@ function buildEligibleWhere(chamber: string | null): { clause: string; params: S
         WHERE t.doc_id = f.doc_id AND t.deprecated_at IS NULL
      )`,
     `NOT (${alreadyPublishedPredicate('f')})`,
+    `NOT ${closedPaperCopyDuplicateSql('f.doc_id')}`,
   ];
   const params: SqlParam[] = [PROVIDER_MISSING_PREFIX, ...PUBLISH_DECISION_ACTIONS];
   if (chamber) {

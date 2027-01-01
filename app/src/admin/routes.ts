@@ -222,6 +222,8 @@ import {
   recordSenateIntake,
 } from '../ingestion/senateIntakeStatus.ts';
 import { PROVIDER_STUB_DUPLICATE_REJECT_PREFIX } from '../ingestion/providerMissingStubClose.ts'
+import { paperCopyDuplicateReason } from '../ingestion/paperCopyDuplicateClose.ts'
+import { closedPaperCopyDuplicateSql } from '../shared/paperCopyDuplicate.ts'
 import {
   listAlreadyPublishedReviewCandidates,
   sweepAlreadyPublishedReviewRows,
@@ -1074,6 +1076,7 @@ function ingestFailureWhere(chamber: string | null): { clause: string; params: S
     `f.ingest_status = 'error'`,
     `NOT EXISTS (SELECT 1 FROM review_queue rq WHERE rq.doc_id = f.doc_id AND rq.resolved = 0)`,
     `NOT EXISTS (SELECT 1 FROM review_queue rq WHERE rq.doc_id = f.doc_id AND rq.resolved = 1 AND rq.resolution_kind = 'rejected')`,
+    `NOT ${closedPaperCopyDuplicateSql('f.doc_id')}`,
     `NOT EXISTS (SELECT 1 FROM transactions t WHERE t.doc_id = f.doc_id AND t.deprecated_at IS NULL)`,
   ];
   const params: SqlParam[] = [];
@@ -3649,9 +3652,30 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       return c.json({ error: 'review item changed; reload it before deciding' }, 409);
     }
 
+    const duplicateOf = body.duplicateOf;
+    if (duplicateOf !== undefined) {
+      if (decision !== 'reject') {
+        return c.json({ error: 'duplicateOf is only valid for a reject decision' }, 400);
+      }
+      if (typeof duplicateOf !== 'string' || !duplicateOf.trim()) {
+        return c.json({ error: 'duplicateOf must be a non-empty document id' }, 400);
+      }
+      if (duplicateOf === docId) {
+        return c.json({ error: 'duplicateOf must differ from the rejected document' }, 400);
+      }
+      const duplicateTarget = await get<{ doc_id: string }>(
+        c.env.DB,
+        'SELECT doc_id FROM filings WHERE doc_id = ?',
+        [duplicateOf],
+      );
+      if (!duplicateTarget) return c.json({ error: 'duplicateOf document not found' }, 400);
+    }
+
     if (decision === 'reject') {
       const nowIso = new Date().toISOString();
-      const rejectionReason = `rejected: ${review.reason ?? 'rejected by admin'}`;
+      const rejectionReason = typeof duplicateOf === 'string'
+        ? paperCopyDuplicateReason(duplicateOf)
+        : `rejected: ${review.reason ?? 'rejected by admin'}`;
       const rejectResults = await batch(c.env.DB, [
         [
           `UPDATE transactions
@@ -3693,10 +3717,11 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
           action: 'rejected',
           source: 'admin',
           actor: adminActor(c),
-          reason: review.reason ?? 'rejected',
+          reason: typeof duplicateOf === 'string' ? rejectionReason : (review.reason ?? 'rejected'),
           payload: {
             reviewCreatedAt: review.created_at,
             reviewPayload: review.payload ? safeJson(review.payload) : null,
+            ...(typeof duplicateOf === 'string' ? { duplicateOf } : {}),
           },
           createdAt: nowIso,
         });
@@ -6151,6 +6176,9 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
               )
             )
           )
+          -- A paper scan rejected as a copy of an electronic filing is a
+          -- closed duplicate, even if its earlier extraction error remains.
+          AND NOT ${closedPaperCopyDuplicateSql('filings.doc_id')}
         ORDER BY first_seen_at DESC
         LIMIT 40`,
       [PROVIDER_STUB_DUPLICATE_REJECT_PREFIX, PROVIDER_STUB_DUPLICATE_REJECT_PREFIX],

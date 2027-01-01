@@ -10,6 +10,7 @@
 import { z } from 'zod';
 import type { Env, Filing, ParsedTx } from '../shared/types.ts';
 import { all, get, run } from '../shared/db.ts';
+import { closedPaperCopyDuplicateSql } from '../shared/paperCopyDuplicate.ts';
 import { extractAndNormalize, extractParsed } from './orchestrator.ts';
 import { isDeterministicExtractor, MAX_PUBLISH_TRANSACTIONS_PER_FILING, normalize } from './normalizer.ts';
 import { countHousePtrTails } from './ptrTails.ts';
@@ -486,6 +487,7 @@ export async function sweepRejectedScannedForLocalVision(
         )
         AND COALESCE(f.error, '') NOT LIKE '%local_vision_requeue_once%'
         AND COALESCE(f.error, '') NOT LIKE '%local_vision_exhausted%'
+        AND NOT ${closedPaperCopyDuplicateSql('f.doc_id')}
       ORDER BY f.first_seen_at ASC
       LIMIT ?`,
     [limit],
