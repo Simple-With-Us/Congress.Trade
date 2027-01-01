@@ -675,6 +675,25 @@ describe('runWatcher', () => {
     expect(kvPuts.map(([key]) => key)).not.toContain('last_poll:house');
   });
 
+  it('fails the House poll on a current-year 404 after the overlap window', async () => {
+    const { env, kvPuts } = fakeEnv();
+    mocks.fetchHouseIndex.mockImplementation(async (year: number) => {
+      if (year === 2027) throw new HouseIndexNotPublishedError('2027', 'https://x/2027FD.ZIP');
+      return [housePtr('29990001')];
+    });
+    mocks.pollHouseLiveSearch.mockResolvedValue([]);
+    mocks.fetchSenatePtrFilings.mockResolvedValue([]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await runWatcher(env, new Date('2027-01-20T15:00:00.000Z')).catch(() => {});
+    } finally {
+      warn.mockRestore(); error.mockRestore();
+    }
+    expect(mocks.fetchHouseIndex.mock.calls.map((c) => c[0])).toEqual([2027]);
+    expect(kvPuts.map(([key]) => key)).not.toContain('last_poll:house');
+  });
+
   it('keeps a current-year 404 outside January a failure', async () => {
     const { env, kvPuts } = fakeEnv();
     mocks.fetchHouseIndex.mockRejectedValue(new HouseIndexNotPublishedError('2026', 'https://x/2026FD.ZIP'));

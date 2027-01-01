@@ -286,6 +286,24 @@ describe('House bulk index 404 (new year not published)', () => {
     expect((err as Error).message).toMatch(/2027FD\.ZIP -> HTTP 404/);
   });
 
+  it('keeps the typed 404 when the relay errors or fails too', async () => {
+    for (const relay of [() => { throw new Error('relay down'); }, () => new Response('x', { status: 502 })]) {
+      const fetchImpl = (async (input: RequestInfo | URL) =>
+        String(input).endsWith('/fetch-house') ? relay() : new Response('nf', { status: 404 })) as unknown as typeof fetch;
+      const err = await fetchHouseIndex(2027, { relayUrl: 'https://relay.test', fetchImpl }).catch((e: unknown) => e);
+      expect(isHouseIndexNotPublished(err)).toBe(true);
+    }
+  });
+
+  it('types a relay 404 when the direct attempt failed without a status', async () => {
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/fetch-house')) return new Response('nf', { status: 404 });
+      throw new Error('ECONNRESET');
+    }) as unknown as typeof fetch;
+    const err = await fetchHouseIndex(2027, { relayUrl: 'https://relay.test', fetchImpl }).catch((e: unknown) => e);
+    expect(isHouseIndexNotPublished(err)).toBe(true);
+  });
+
   it('keeps other HTTP failures untyped', async () => {
     const fetchImpl = (async () => new Response('boom', { status: 500 })) as unknown as typeof fetch;
     const err = await fetchHouseIndex(2027, { relayUrl: '', fetchImpl }).catch((e: unknown) => e);

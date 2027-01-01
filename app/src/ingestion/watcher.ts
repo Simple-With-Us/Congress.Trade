@@ -36,7 +36,7 @@ import {
 } from './probeSchedule.ts';
 import { logProbeCadence, type ProbeCadenceAuthority } from './probeCadenceLog.ts';
 import { fetchHouseIndex, pollHouseLiveSearch } from './houseSource.ts';
-import { isEtJanuary, isHouseIndexNotPublished } from './houseIndexErrors.ts';
+import { isHouseIndexNotPublished } from './houseIndexErrors.ts';
 import { applyHouseFiledDateIfMissing, normalizeHouseFilingDateToIso } from './houseFiledDate.ts';
 import {
   fetchSenatePtrFilings,
@@ -735,15 +735,19 @@ async function pollHouse(
   const houseRelayUrl = env.HOUSE_RELAY_URL || env.INGEST_RELAY_URL;
   // NEW-YEAR GAP: the Clerk publishes {YEAR}FD.ZIP only after the first
   // filing of the year is indexed, so on Jan 1 (and often for days after) the
-  // current-year ZIP is HTTP 404.  In January that is "not published yet",
-  // not an outage: poll the prior-year index (required to succeed, unthrottled)
-  // plus live search instead of failing every House poll until it appears.
+  // current-year ZIP is HTTP 404.  Inside the prior-year overlap window (the
+  // same HOUSE_PRIOR_YEAR_OVERLAP_DAYS the reconciler covers; 0 disables) that
+  // is "not published yet", not an outage: poll the prior-year index (required
+  // to succeed, unthrottled) plus live search.  After the window a 404 fails
+  // the poll again, so a persistently missing index still alerts.
+  const overlapDays = await housePriorYearOverlapDays(env);
+  const inPriorYearWindow = inHousePriorYearWindow(now, overlapDays);
   let currentYearMissing = false;
   let all: Awaited<ReturnType<typeof fetchHouseIndex>>;
   try {
     all = await fetchHouseIndex(year, { relayUrl: houseRelayUrl, signal });
   } catch (err) {
-    if (!isHouseIndexNotPublished(err) || !isEtJanuary(now)) throw err;
+    if (!isHouseIndexNotPublished(err) || !inPriorYearWindow) throw err;
     currentYearMissing = true;
     all = [];
     console.info(`watcher: house ${year} bulk index not published yet (HTTP 404); polling the ${year - 1} index and live search`);
@@ -761,8 +765,7 @@ async function pollHouse(
   // and would otherwise never be discovered.  Fail-soft: a prior-year fetch
   // problem (including a per-source 7s timeout after current-year succeeded)
   // must not fail the current-year poll unless the outer tickSignal aborted.
-  const overlapDays = await housePriorYearOverlapDays(env);
-  if (currentYearMissing || inHousePriorYearWindow(now, overlapDays)) {
+  if (inPriorYearWindow) {
     try {
       const lastIso = env.CONFIG_KV && !currentYearMissing ? await env.CONFIG_KV.get(HOUSE_PRIOR_YEAR_KV_KEY) : null;
       const lastMs = lastIso ? Date.parse(lastIso) : NaN;

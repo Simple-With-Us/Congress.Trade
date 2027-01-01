@@ -9,7 +9,9 @@
  * The Clerk answered HTTP 404 for a yearly ZIP.  On January 1 the new year's
  * archive does not exist yet (the Clerk publishes it only after the first
  * filing of the year is indexed), so a 404 for the current ET year in January
- * means "not published yet", not "the source is down".
+ * means "not published yet", not "the source is down".  Callers tolerate it
+ * only inside the HOUSE_PRIOR_YEAR_OVERLAP_DAYS window; after that a 404 is a
+ * real failure again so a missing index still alerts.
  */
 export class HouseIndexNotPublishedError extends Error {
   readonly code = 'HOUSE_INDEX_NOT_PUBLISHED';
@@ -28,10 +30,4 @@ export function isHouseIndexNotPublished(err: unknown): err is HouseIndexNotPubl
     err !== null &&
     (err as { code?: unknown }).code === 'HOUSE_INDEX_NOT_PUBLISHED'
   );
-}
-
-/** True when `now` is in January on the Clerk's (ET) clock. */
-export function isEtJanuary(now: Date): boolean {
-  const month = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'numeric' }).format(now);
-  return Number(month) === 1;
 }
