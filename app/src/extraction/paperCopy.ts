@@ -125,7 +125,8 @@ export async function closePaperCopyDuplicate(
       createdAt: nowIso,
     });
   } catch (err) {
-    console.error('paper copy close: audit receipt failed', paperDocId, (err as Error).message);
+    // Log only the doc id and the error class, never the raw message.
+    console.error('paper copy close: audit receipt failed', paperDocId, err instanceof Error ? err.name : 'unknown');
   }
   return true;
 }

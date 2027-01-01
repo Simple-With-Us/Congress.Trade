@@ -58,6 +58,12 @@ import { setFilingFiler } from './setFilingFiler.ts';
 import { listPeerPriceState, PriceStateQuerySchema, resetNotCoveredPeerPrices, resetTerminalPeerPrices, ResetTerminalBodySchema } from './peerPriceState.ts';
 import { listIngestionDecisions, recordIngestionDecision } from '../shared/ingestionDecisions.ts';
 import { closePaperCopyDuplicate, findElectronicOriginal } from '../extraction/paperCopy.ts';
+
+/** Optional admin-stated reject reason: blank/null/absent -> '', else 5-500 chars. */
+const REJECT_RESOLUTION_REASON_SCHEMA = z
+  .union([z.string(), z.null(), z.undefined()])
+  .transform((v) => (typeof v === 'string' ? v.trim() : ''))
+  .pipe(z.union([z.literal(''), z.string().min(5).max(500)]));
 import { activeWindow, effectiveInterval, getConfig, setConfig } from '../shared/config.ts';
 import { uuid } from '../shared/ids.ts';
 import { runCommitteeSync } from '../enrichment/committeeSync.ts';
@@ -3655,10 +3661,13 @@ export function buildAdminRouter(): Hono<{ Bindings: Env }> {
       // An admin may state why (e.g. "duplicate_paper_copy_of:H-2026-20035402");
       // otherwise the queue reason stands in.  A stated reason replaces the
       // queue reason so the close never reads as an extraction failure.
-      const statedReason = typeof body.resolutionReason === 'string' ? body.resolutionReason.trim() : '';
-      if (body.resolutionReason !== undefined && (statedReason.length < 5 || statedReason.length > 500)) {
+      // null / blank / absent all mean "not given" (older clients send an
+      // empty form field); a given reason must be 5-500 characters.
+      const reasonParse = REJECT_RESOLUTION_REASON_SCHEMA.safeParse(body.resolutionReason);
+      if (!reasonParse.success) {
         return c.json({ error: 'resolutionReason must be 5-500 characters when given' }, 400);
       }
+      const statedReason = reasonParse.data;
       const rejectionReason = `rejected: ${statedReason || review.reason || 'rejected by admin'}`;
       const rejectResults = await batch(c.env.DB, [
         [

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Database from 'libsql';
+import { z } from 'zod';
 import { d1Database } from '../../prices/__tests__/sqliteD1.ts';
 import { runMigrations } from '../migrations.ts';
 import { createAdminApp } from '../routes.ts';
@@ -8,6 +9,12 @@ import type { Env } from '../../shared/types.ts';
 
 // H-2026-9116458 was a 130-page hand-delivered printout of Rep. McBath's
 // e-filed PTR H-2026-20035402 ("Filing ID #20035402" on every page).
+const SubmitResponse = z.object({
+  published: z.boolean(),
+  duplicateOf: z.string().optional(),
+  closed: z.boolean().optional(),
+});
+
 describe('paper copy of an e-filed House PTR', () => {
   let fileDb: Database.Database;
   let d1: ReturnType<typeof d1Database>;
@@ -71,7 +78,7 @@ describe('paper copy of an e-filed House PTR', () => {
 
     const res = await submit('H-2026-9116458', '20035402');
     expect(res.status).toBe(200);
-    const json = await res.json() as { duplicateOf?: string; closed?: boolean; published: boolean };
+    const json = SubmitResponse.parse(await res.json());
     expect(json.duplicateOf).toBe('H-2026-20035402');
     expect(json.closed).toBe(true);
     expect(json.published).toBe(false);
@@ -100,7 +107,7 @@ describe('paper copy of an e-filed House PTR', () => {
       "INSERT INTO review_queue (doc_id, reason, created_at, resolved) VALUES (?, 'extract_empty_failure', ?, 0)",
     ).bind('H-2026-9116458', new Date().toISOString()).run();
     const res = await submit('H-2026-9116458', '20035402');
-    expect((await res.json() as { closed?: boolean }).closed).toBe(true);
+    expect(SubmitResponse.parse(await res.json()).closed).toBe(true);
     const review = await d1.prepare('SELECT resolved, resolution_kind FROM review_queue WHERE doc_id = ?')
       .bind('H-2026-9116458').first<{ resolved: number; resolution_kind: string }>();
     expect(review).toMatchObject({ resolved: 1, resolution_kind: 'rejected' });
@@ -117,7 +124,7 @@ describe('paper copy of an e-filed House PTR', () => {
     expect(await findElectronicOriginal(d1, 'H-2026-20035402', '20035402')).toBeNull();
 
     const res = await submit('H-2026-9116458', '20035402');
-    const json = await res.json() as { duplicateOf?: string };
+    const json = SubmitResponse.parse(await res.json());
     expect(json.duplicateOf).toBeUndefined();
   });
 
@@ -139,6 +146,16 @@ describe('paper copy of an e-filed House PTR', () => {
       body: JSON.stringify({ decision: 'reject', reviewRevision: 1, resolutionReason: 'x' }),
     }, makeEnv() as never);
     expect(bad.status).toBe(400);
+    // null / blank mean "not given", as before this field existed.
+    for (const blank of [null, '', '   ']) {
+      const ok = await app.request('/review/H-2026-9116458', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-admin-token' },
+        body: JSON.stringify({ decision: 'reject', reviewRevision: 99, resolutionReason: blank }),
+      }, makeEnv() as never);
+      // Passes reason validation and reaches the revision check.
+      expect(ok.status).toBe(409);
+    }
     const res = await app.request('/review/H-2026-9116458', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-admin-token' },
