@@ -71,8 +71,9 @@ describe('paperCopyDuplicateClose', () => {
   async function store(docId: string, transactions: ReturnType<typeof rows>) {
     for (let i = 0; i < transactions.length; i++) {
       await exec(
-        "INSERT INTO transactions (id, doc_id, tx_date, tx_type, source, owner, asset_name) VALUES (?, ?, ?, ?, 'local_mac', 'self', 'Asset')",
+        "INSERT INTO transactions (id, doc_id, tx_date, tx_type, source, owner, asset_name, amount_min) VALUES (?, ?, ?, ?, 'local_mac', 'self', ?, ?)",
         docId + '-' + i, docId, transactions[i].txDate, transactions[i].txType,
+        transactions[i].assetName, transactions[i].amountMin,
       );
     }
   }
@@ -185,6 +186,33 @@ describe('paperCopyDuplicateClose', () => {
     expect(await closePaperCopyIfDuplicate(makeEnv(), PAPER)).toMatchObject({
       closed: true, siblingDocId: ELECTRONIC, containment: 1,
     });
+  });
+
+  it('keeps the review open when different securities share the same dates and types', async () => {
+    const dates = ['2026-02-02', '2026-02-03', '2026-02-04', '2026-02-05', '2026-02-06'];
+    const paper = dates.map((txDate, i) => ({ txDate, txType: 'B', assetName: 'Paper security ' + i, amountMin: 1001 }));
+    const electronic = dates.map((txDate, i) => ({ txDate, txType: 'B', assetName: 'Electronic security ' + i, amountMin: 1001 }));
+    await seed(paper, electronic);
+    await store(PAPER, paper);
+    await store(ELECTRONIC, electronic);
+    expect(await closePaperCopyIfDuplicate(makeEnv(), PAPER)).toMatchObject({
+      closed: false, reason: 'low_containment', containment: 0,
+    });
+    expect((await state()).resolved).toBe(0);
+    expect(await liveRows(PAPER)).toBe(5);
+    expect(await liveRows(ELECTRONIC)).toBe(5);
+  });
+
+  it('keeps the review open when the same securities differ in amount', async () => {
+    const paper = rows(5);
+    const electronic = paper.map((r) => ({ ...r, amountMin: 15001 }));
+    await seed(paper, electronic);
+    await store(PAPER, paper);
+    await store(ELECTRONIC, electronic);
+    expect(await closePaperCopyIfDuplicate(makeEnv(), PAPER)).toMatchObject({
+      closed: false, reason: 'low_containment', containment: 0,
+    });
+    expect(await liveRows(PAPER)).toBe(5);
   });
 
   it('does not close against an unpublished or unresolved electronic sibling', async () => {
