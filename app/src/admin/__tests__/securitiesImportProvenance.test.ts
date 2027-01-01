@@ -51,7 +51,8 @@ describe('POST /securities/import — provider timestamps', () => {
       .prepare('SELECT updated_at, received_at FROM fundamentals_eod WHERE ticker = ?')
       .get('FUND') as { updated_at: string; received_at: string };
     expect(row.updated_at).toBe('2026-06-01T12:00:00Z');
-    expect(row.received_at).toMatch(/^2026-/);
+    // Receive time is now (not the provider timestamp); a literal year breaks every New Year.
+    expect(Math.abs(Date.now() - Date.parse(row.received_at))).toBeLessThan(5 * 60_000);
     expect(row.received_at).not.toBe(row.updated_at);
   });
 
@@ -72,7 +73,8 @@ describe('POST /securities/import — provider timestamps', () => {
       .prepare('SELECT updated_at, received_at FROM analyst_consensus WHERE ticker = ?')
       .get('AN') as { updated_at: string; received_at: string };
     expect(row.updated_at).toBe('2026-05-15T08:30:00Z');
-    expect(row.received_at).toMatch(/^2026-/);
+    // Receive time is now (not the provider timestamp); a literal year breaks every New Year.
+    expect(Math.abs(Date.now() - Date.parse(row.received_at))).toBeLessThan(5 * 60_000);
   });
 
   it('backfills received_at from pre-0101 updated_at and does not overwrite a real receive time', () => {
