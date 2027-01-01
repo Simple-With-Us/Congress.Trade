@@ -68,6 +68,10 @@ import {
   type ProviderMissingStubReconcileResult,
 } from './providerMissingStubClose.ts';
 import {
+  reconcilePaperCopyDuplicates,
+  type PaperCopyReconcileResult,
+} from './paperCopyDuplicateClose.ts';
+import {
   sweepAutoRejectedUnreadable,
   sweepKnownParkedExecutiveTerminals,
   type AutoRejectedUnreadableSweepResult,
@@ -604,6 +608,7 @@ export interface AutonomySweepResult {
   providerOnlyStubs: ProviderOnlyStubSweepResult | null;
   /** Open or sweep-closed provider-only stubs rejected because the official filing has since persisted. */
   providerStubOfficialReconcile: ProviderMissingStubReconcileResult | null;
+  paperCopyDuplicates?: PaperCopyReconcileResult | null;
   /** Open review rows closed as already-published (orphaned review rows). */
   alreadyPublished: AlreadyPublishedReviewSweepResult | null;
   filedDateBackfill: FiledDateBackfillResult | null;
@@ -1360,6 +1365,7 @@ export async function runAutonomySweeps(
     resolvedDesync: null,
     providerOnlyStubs: null,
     providerStubOfficialReconcile: null,
+    paperCopyDuplicates: null,
     alreadyPublished: null,
     filedDateBackfill: null,
     ogeUndated: null,
@@ -1429,6 +1435,14 @@ export async function runAutonomySweeps(
     result.providerStubOfficialReconcile = await reconcileProviderMissingStubsWithOfficial(env, { now });
   } catch (err) {
     errors.push(`providerStubOfficialReconcile: ${(err as Error).message}`);
+  }
+
+  // Close House paper scans that are printouts of a same-day electronic PTR.
+  try {
+    throwIfAborted();
+    result.paperCopyDuplicates = await reconcilePaperCopyDuplicates(env, { now, signal: opts.signal, limit: 200 });
+  } catch (err) {
+    errors.push(`paperCopyDuplicates: ${(err as Error).message}`);
   }
 
   // Park (never close) provider-only leads that have no official match yet.

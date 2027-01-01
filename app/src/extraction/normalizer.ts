@@ -2083,6 +2083,14 @@ async function routeToReview(
     ],
   ]);
   const queueTouched = (results[0]?.meta?.changes ?? 0) > 0;
+  if (queueTouched && /^H-[0-9]{4}-(822|911)[0-9]{4}$/.test(filing.docId)) {
+    try {
+      const { tryClosePaperCopyOnReview } = await import('../ingestion/paperCopyDuplicateClose.ts');
+      if (await tryClosePaperCopyOnReview(env, filing.docId)) return queueTouched;
+    } catch (err) {
+      console.warn('paper-copy-duplicate-close hook failed', filing.docId, (err as Error).message);
+    }
+  }
   const handCheckWake = reason.includes(NEEDS_HAND_CHECK_MAC_VISION)
     || reason.includes(NEEDS_HAND_CHECK_SCANNED_VISION);
   if (queueTouched && (!review || handCheckWake)) {

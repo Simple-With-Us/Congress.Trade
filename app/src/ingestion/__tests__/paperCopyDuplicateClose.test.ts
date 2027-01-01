@@ -1,0 +1,264 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import Database from 'libsql';
+import { d1Database } from '../../prices/__tests__/sqliteD1.ts';
+import { runMigrations } from '../../admin/migrations.ts';
+import { buildAdminRouter } from '../../admin/routes.ts';
+import type { Env } from '../../shared/types.ts';
+import {
+  closePaperCopyIfDuplicate,
+  reconcilePaperCopyDuplicates,
+  PAPER_COPY_DUPLICATE_REJECT_PREFIX,
+} from '../paperCopyDuplicateClose.ts';
+import { closedPaperCopyDuplicateSql } from '../../shared/paperCopyDuplicate.ts';
+
+const PAPER = 'H-2026-9116458';
+const ELECTRONIC = 'H-2026-20035402';
+const OTHER = 'H-2026-20049999';
+const NOW = new Date('2027-01-01T21:00:00.000Z');
+
+function rows(count: number, type = 'B') {
+  return Array.from({ length: count }, (_, i) => ({
+    txDate: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
+    txType: type,
+    assetName: 'OCR asset ' + i,
+    amountMin: 1001,
+  }));
+}
+
+describe('paperCopyDuplicateClose', () => {
+  let fileDb: Database.Database;
+  let d1: ReturnType<typeof d1Database>;
+  let sent: unknown[];
+  const app = buildAdminRouter();
+
+  function makeEnv(): Env {
+    return {
+      DB: d1,
+      ADMIN_TOKEN: 'admin-secret',
+      INGEST_QUEUE: {
+        send: async (m: unknown) => { sent.push(m); },
+        sendBatch: async (m: unknown) => { sent.push(m); },
+      },
+    } as unknown as Env;
+  }
+
+  async function exec(sql: string, ...params: unknown[]) {
+    return await d1.prepare(sql).bind(...params).run();
+  }
+  async function one<T = Record<string, unknown>>(sql: string, ...params: unknown[]): Promise<T> {
+    const row = await d1.prepare(sql).bind(...params).first<T>();
+    if (row && typeof row === 'object') {
+      const { _metadata, ...rest } = row as Record<string, unknown>;
+      void _metadata;
+      return rest as T;
+    }
+    return row as T;
+  }
+  async function filing(docId: string, filer = 'house-ga07-lucia-kay-mcbath', filed = '2026-12-22') {
+    await exec(
+      "INSERT INTO filings (doc_id, chamber, filer_id, filing_type, filed_date, ingest_status, doc_kind, first_seen_at, error) " +
+      "VALUES (?, 'house', ?, 'P', ?, 'needs_review', ?, '2026-12-23T00:00:00.000Z', 'extract_empty_failure')",
+      docId, filer, filed, docId === PAPER ? 'scanned_pdf' : 'text_pdf',
+    );
+  }
+  async function review(docId: string, transactions: ReturnType<typeof rows>, extra: Record<string, unknown> = {}) {
+    await exec(
+      "INSERT INTO review_queue (doc_id, reason, payload, created_at, resolved, review_revision) " +
+      "VALUES (?, 'agreement_cascade_unresolved', ?, '2027-01-01T20:00:00.000Z', 0, 6)",
+      docId, JSON.stringify({ transactions, transactionCount: transactions.length, truncated: false, ...extra }),
+    );
+  }
+  async function store(docId: string, transactions: ReturnType<typeof rows>) {
+    for (let i = 0; i < transactions.length; i++) {
+      await exec(
+        "INSERT INTO transactions (id, doc_id, tx_date, tx_type, source, owner, asset_name) VALUES (?, ?, ?, ?, 'local_mac', 'self', 'Asset')",
+        docId + '-' + i, docId, transactions[i].txDate, transactions[i].txType,
+      );
+    }
+  }
+  async function seed(paperRows = rows(10), electronicRows = rows(20)) {
+    await filing(PAPER);
+    await filing(ELECTRONIC);
+    await review(PAPER, paperRows);
+    await review(ELECTRONIC, electronicRows);
+  }
+  const state = (docId = PAPER) => one<{
+    resolved: number; resolution_kind: string | null; resolution_reason: string | null; review_revision: number;
+  }>("SELECT resolved, resolution_kind, resolution_reason, review_revision FROM review_queue WHERE doc_id = ?", docId);
+
+  function admin(path: string, body?: unknown) {
+    return app.request(path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { Authorization: 'Bearer admin-secret', 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }, makeEnv());
+  }
+
+  beforeEach(async () => {
+    sent = [];
+    fileDb = new Database(':memory:');
+    d1 = d1Database(fileDb);
+    await runMigrations(d1);
+  });
+  afterEach(() => { fileDb.close(); });
+
+  it('closes a paper copy at high containment, deprecates its rows, and audits once', async () => {
+    const paper = rows(10);
+    paper[9] = { ...paper[9], txDate: '2025-12-31' };
+    await seed(paper);
+    await store(PAPER, paper);
+    await store(ELECTRONIC, rows(20));
+
+    expect(await reconcilePaperCopyDuplicates(makeEnv(), { now: NOW })).toEqual({ scanned: 1, rejected: 1 });
+    const reason = PAPER_COPY_DUPLICATE_REJECT_PREFIX + ' ' + ELECTRONIC;
+    expect(await state()).toEqual({
+      resolved: 1, resolution_kind: 'rejected', resolution_reason: reason, review_revision: 7,
+    });
+    expect((await one<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM transactions WHERE doc_id = ? AND deprecated_at IS NULL", PAPER,
+    )).n).toBe(0);
+    expect((await one<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM transactions WHERE doc_id = ? AND deprecated_at IS NULL", ELECTRONIC,
+    )).n).toBe(20);
+    expect((await state(ELECTRONIC)).resolved).toBe(0);
+    expect(await one(
+      "SELECT actor, action FROM ingestion_decisions WHERE doc_id = ? AND action = 'rejected'", PAPER,
+    )).toEqual({ actor: 'pipeline:paper-copy-duplicate-close', action: 'rejected' });
+
+    expect(await reconcilePaperCopyDuplicates(makeEnv(), { now: NOW })).toEqual({ scanned: 0, rejected: 0 });
+    expect((await closePaperCopyIfDuplicate(makeEnv(), PAPER)).closed).toBe(false);
+    expect((await one<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM ingestion_decisions WHERE doc_id = ? AND action = 'rejected'", PAPER,
+    )).n).toBe(1);
+    expect(sent).toEqual([]);
+    expect((await one<{ n: number }>("SELECT COUNT(*) AS n FROM delivery_outbox")).n).toBe(0);
+
+    const diagnostics = await admin('/diagnostics');
+    expect(diagnostics.status).toBe(200);
+    const body = await diagnostics.json() as { errors: Array<{ area: string; subject: string }> };
+    expect(body.errors.filter((e) => e.area === 'Filing').map((e) => e.subject)).not.toContain(PAPER);
+    expect(body.errors.filter((e) => e.area === 'Filing').map((e) => e.subject)).toContain(ELECTRONIC);
+
+    const failures = await admin('/review-queue?resolved=0');
+    const q = await failures.json() as { totals: { ingestFailures: number } };
+    expect(q.totals.ingestFailures).toBe(0);
+  });
+
+  it('uses the larger sibling transaction set when its review payload is truncated', async () => {
+    const electronic = rows(30);
+    await filing(PAPER);
+    await filing(ELECTRONIC);
+    await review(PAPER, electronic.slice(20));
+    await review(ELECTRONIC, electronic.slice(0, 20), { truncated: true, transactionCount: 30 });
+    await store(ELECTRONIC, electronic);
+    expect(await closePaperCopyIfDuplicate(makeEnv(), PAPER)).toMatchObject({
+      closed: true, siblingDocId: ELECTRONIC, containment: 1,
+    });
+  });
+
+  it('leaves the paper review open at low containment and ignores deprecated sibling rows', async () => {
+    await seed(rows(10), rows(10, 'S'));
+    await store(PAPER, rows(10));
+    await store(ELECTRONIC, rows(10));
+    await exec("UPDATE transactions SET deprecated_at = '2026-12-30T00:00:00.000Z' WHERE doc_id = ?", ELECTRONIC);
+    expect(await closePaperCopyIfDuplicate(makeEnv(), PAPER)).toMatchObject({
+      closed: false, reason: 'low_containment',
+    });
+    expect((await state()).resolved).toBe(0);
+    expect((await one<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM transactions WHERE doc_id = ? AND deprecated_at IS NULL", PAPER,
+    )).n).toBe(10);
+  });
+
+  it('leaves small or incompletely stored paper documents open', async () => {
+    await seed(rows(4));
+    expect((await closePaperCopyIfDuplicate(makeEnv(), PAPER)).reason).toBe('too_few_rows');
+    await exec("UPDATE review_queue SET payload = ? WHERE doc_id = ?",
+      JSON.stringify({ transactions: rows(5), truncated: true, transactionCount: 12 }), PAPER);
+    expect((await closePaperCopyIfDuplicate(makeEnv(), PAPER)).reason).toBe('paper_payload_incomplete');
+    await exec("UPDATE review_queue SET payload = '{' WHERE doc_id = ?", PAPER);
+    expect((await closePaperCopyIfDuplicate(makeEnv(), PAPER)).closed).toBe(false);
+    expect((await state()).resolved).toBe(0);
+  });
+
+  it('skips when there is no electronic sibling for the same filer and filed date', async () => {
+    await filing(PAPER);
+    await review(PAPER, rows(10));
+    await filing(ELECTRONIC, 'another-filer');
+    await review(ELECTRONIC, rows(10));
+    await filing(OTHER, 'house-ga07-lucia-kay-mcbath', '2026-12-21');
+    await review(OTHER, rows(10));
+    await filing('H-2026-8220001');
+    await review('H-2026-8220001', rows(10));
+    expect(await closePaperCopyIfDuplicate(makeEnv(), PAPER)).toMatchObject({
+      closed: false, reason: 'no_sibling',
+    });
+    expect((await state()).resolved).toBe(0);
+  });
+
+  it('does not change a human-resolved review', async () => {
+    await seed();
+    await store(PAPER, rows(10));
+    await exec(
+      "UPDATE review_queue SET resolved = 1, resolution_kind = 'rejected', resolution_reason = 'rejected by human' WHERE doc_id = ?",
+      PAPER,
+    );
+    expect(await reconcilePaperCopyDuplicates(makeEnv(), { now: NOW })).toEqual({ scanned: 0, rejected: 0 });
+    expect((await closePaperCopyIfDuplicate(makeEnv(), PAPER)).closed).toBe(false);
+    expect((await state()).resolution_reason).toBe('rejected by human');
+    expect((await one<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM transactions WHERE doc_id = ? AND deprecated_at IS NULL", PAPER,
+    )).n).toBe(10);
+  });
+
+  it('does not overwrite a concurrent revision change', async () => {
+    await seed();
+    await store(PAPER, rows(10));
+    const original = d1.batch.bind(d1);
+    d1.batch = async (statements) => {
+      await exec("UPDATE review_queue SET review_revision = review_revision + 1 WHERE doc_id = ?", PAPER);
+      return await original(statements);
+    };
+    expect(await closePaperCopyIfDuplicate(makeEnv(), PAPER)).toMatchObject({ closed: false, reason: 'changed' });
+    expect((await state()).resolved).toBe(0);
+    expect((await one<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM transactions WHERE doc_id = ? AND deprecated_at IS NULL", PAPER,
+    )).n).toBe(10);
+    expect((await one<{ ingest_status: string }>("SELECT ingest_status FROM filings WHERE doc_id = ?", PAPER)).ingest_status)
+      .toBe('needs_review');
+  });
+
+  it('lets an admin reject with duplicateOf and validates the referenced document', async () => {
+    await seed();
+    await store(PAPER, rows(10));
+    for (const duplicateOf of [PAPER, 'H-2026-20000000', '', 42, null]) {
+      const res = await admin('/review/' + PAPER, { decision: 'reject', reviewRevision: 6, duplicateOf });
+      expect(res.status).toBe(400);
+    }
+    const wrongDecision = await admin('/review/' + PAPER, {
+      decision: 'verified_empty', reviewRevision: 6, duplicateOf: ELECTRONIC, resolutionReason: 'Nothing to report',
+    });
+    expect(wrongDecision.status).toBe(400);
+    const stale = await admin('/review/' + PAPER, { decision: 'reject', reviewRevision: 5, duplicateOf: ELECTRONIC });
+    expect(stale.status).toBe(409);
+    expect((await state()).resolved).toBe(0);
+
+    const res = await admin('/review/' + PAPER, { decision: 'reject', reviewRevision: 6, duplicateOf: ELECTRONIC });
+    expect(res.status).toBe(200);
+    expect(await state()).toEqual({
+      resolved: 1,
+      resolution_kind: 'rejected',
+      resolution_reason: PAPER_COPY_DUPLICATE_REJECT_PREFIX + ' ' + ELECTRONIC,
+      review_revision: 7,
+    });
+    expect((await one<{ closed: number }>(
+      "SELECT " + closedPaperCopyDuplicateSql('f.doc_id') + " AS closed FROM filings f WHERE f.doc_id = ?", PAPER,
+    )).closed).toBe(1);
+
+    const again = await admin('/review/' + PAPER, { decision: 'reject', reviewRevision: 7 });
+    expect(again.status).toBe(409);
+    const generic = await admin('/review/' + ELECTRONIC, { decision: 'reject', reviewRevision: 6 });
+    expect(generic.status).toBe(200);
+    expect((await state(ELECTRONIC)).resolution_reason).toBe('rejected: agreement_cascade_unresolved');
+  });
+});

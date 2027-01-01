@@ -2015,6 +2015,16 @@ async function leaveInReviewHighPriority(
     reason: 'cascade_unresolved',
     payload,
   });
+  if (/^H-[0-9]{4}-(822|911)[0-9]{4}$/.test(docId)) {
+    try {
+      const { tryClosePaperCopyOnReview } = await import('../ingestion/paperCopyDuplicateClose.ts');
+      if (await tryClosePaperCopyOnReview(env, docId)) {
+        return { docId, outcome: 'skipped', tier, reason: 'paper_copy_duplicate' };
+      }
+    } catch (err) {
+      console.warn('paper-copy-duplicate-close hook failed', docId, (err as Error).message);
+    }
+  }
   return { docId, outcome: 'review_flagged', tier, reason };
 }
 

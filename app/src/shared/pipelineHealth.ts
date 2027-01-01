@@ -6,6 +6,7 @@
  */
 
 import { collectHouseCurrentYearFreshnessCheck } from '../ingestion/houseCurrentYearFreshness.ts';
+import { closedPaperCopyDuplicateSql } from './paperCopyDuplicate.ts';
 import type { Env } from './types.ts';
 import {
   OGE_TEXT_UNREADABLE_DECISION_ACTION } from './ingestionDecisions.ts';
@@ -1637,7 +1638,8 @@ export async function checkPipelineHealth(
          SUM(CASE WHEN action = ?                        THEN 1 ELSE 0 END) AS oge_text_unreadable,
          COUNT(DISTINCT CASE WHEN action = ? THEN doc_id END) AS oge_text_unreadable_docs
        FROM ingestion_decisions
-       WHERE created_at >= ?`,
+       WHERE created_at >= ?
+         AND NOT ${closedPaperCopyDuplicateSql('ingestion_decisions.doc_id')}`,
       [OGE_TEXT_UNREADABLE_DECISION_ACTION, OGE_TEXT_UNREADABLE_DECISION_ACTION, iso24hAgo],
     );
     const ee = Number(res?.extract_empty_failure ?? 0);

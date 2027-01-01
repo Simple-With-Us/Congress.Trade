@@ -1,0 +1,473 @@
+/**
+ * Close open House paper-scan reviews that are printouts of an electronic PTR
+ * filed by the same member on the same day.  The electronic sibling and its
+ * publish limits are never modified.
+ */
+import { z } from 'zod';
+import type { Env } from '../shared/types.ts';
+import { all, batch, get, type SqlParam } from '../shared/db.ts';
+import { recordIngestionDecision } from '../shared/ingestionDecisions.ts';
+import { PIPELINE_TX_SOURCES_SQL } from '../extraction/sourceSupersede.ts';
+import { PAPER_COPY_DUPLICATE_REJECT_PREFIX } from '../shared/paperCopyDuplicate.ts';
+
+export { PAPER_COPY_DUPLICATE_REJECT_PREFIX };
+
+export function paperCopyDuplicateReason(siblingDocId: string): string {
+  return PAPER_COPY_DUPLICATE_REJECT_PREFIX + ' ' + siblingDocId;
+}
+
+const MIN_PAPER_ROWS = 5;
+const MIN_CONTAINMENT = 0.9;
+const PAPER_ID = new RegExp('^H-[0-9]{4}-(822|911)[0-9]{4}$');
+const HOUSE_ID = new RegExp('^H-[0-9]{4}-[0-9]+$');
+const PAGE_SIZE = 100;
+const PIPELINE_SOURCES = new Set(['primary', 'manual', 'local_mac', 'server_cpu']);
+
+export function isPaperCopyDocId(docId: string): boolean {
+  return PAPER_ID.test(docId);
+}
+
+export interface PaperCopyCloseResult {
+  closed: boolean;
+  docId: string;
+  siblingDocId?: string;
+  containment?: number;
+  reason?: string;
+}
+
+export interface PaperCopyReconcileResult {
+  scanned: number;
+  rejected: number;
+}
+
+interface ReviewRow {
+  doc_id: string;
+  payload: string | null;
+  resolved: number;
+  review_revision: number;
+  agreement_suppressed_at: string | null;
+  agreement_suppression_reason: string | null;
+  chamber: string | null;
+  filer_id: string | null;
+  filed_date: string | null;
+  ingest_status: string | null;
+}
+
+interface TxRow {
+  id: string;
+  tx_date: string | null;
+  tx_type: string | null;
+  deprecated_at: string | null;
+  source: string | null;
+}
+
+type RowKey = string | null;
+
+interface DocRows {
+  stored: RowKey[];
+  payload: RowKey[];
+  selected: RowKey[];
+  malformed: boolean;
+  incomplete: boolean;
+  snapshot: string;
+  otherLiveSources: boolean;
+}
+
+function normalizeDate(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const s = value.trim();
+  const iso = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(s);
+  const us = /^([0-9]{1,2})[/]([0-9]{1,2})[/]([0-9]{4})$/.exec(s);
+  let y: number, m: number, d: number;
+  if (iso) {
+    y = Number(iso[1]); m = Number(iso[2]); d = Number(iso[3]);
+  } else if (us) {
+    m = Number(us[1]); d = Number(us[2]); y = Number(us[3]);
+  } else {
+    return null;
+  }
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return String(y).padStart(4, '0') + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+
+function normalizeType(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const s = value.trim().toUpperCase().split(/\s+/).join(' ');
+  switch (s) {
+    case 'B': case 'P': case 'BUY': case 'PURCHASE':
+      return 'B';
+    case 'S': case 'SELL': case 'SALE': case 'S (PARTIAL)': case 'S(PARTIAL)':
+    case 'SALE (PARTIAL)': case 'PARTIAL SALE':
+      return 'S';
+    case 'E': case 'EXCHANGE':
+      return 'E';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Match on (tx_date, tx_type).  Candidates are already restricted to the same
+ * filer and filing date, and this pair preserves the direction and timing of
+ * each trade.  Scanned asset names, tickers and amounts are frequently mangled
+ * by OCR, so requiring them to match would hide genuine paper copies.  Rows
+ * with a missing or invalid date or type never match but still count in the
+ * denominator, so unreadable OCR cannot inflate containment.
+ */
+function rowKey(date: unknown, type: unknown): RowKey {
+  const d = normalizeDate(date);
+  const t = normalizeType(type);
+  return d && t ? d + '|' + t : null;
+}
+
+const PayloadRowSchema = z.object({
+  id: z.unknown().optional(),
+  txDate: z.unknown().optional(),
+  tx_date: z.unknown().optional(),
+  txType: z.unknown().optional(),
+  tx_type: z.unknown().optional(),
+  deprecatedAt: z.unknown().optional(),
+  deprecated_at: z.unknown().optional(),
+});
+const PayloadRowsSchema = z.array(z.unknown().transform((entry) => {
+  const row = PayloadRowSchema.safeParse(entry);
+  return row.success ? row.data : null;
+}));
+const ReviewPayloadSchema = z.union([
+  PayloadRowsSchema,
+  z.object({
+    transactions: PayloadRowsSchema.nullish(),
+    truncated: z.boolean().nullish(),
+    transactionCount: z.number().int().nonnegative().nullish(),
+    resolvedBy: z.unknown().optional(),
+  }),
+]);
+
+async function loadRows(db: D1Database, docId: string, payload: string | null): Promise<DocRows> {
+  const txs = await all<TxRow>(
+    db,
+    "SELECT id, tx_date, tx_type, deprecated_at, source FROM transactions WHERE doc_id = ? ORDER BY id",
+    [docId],
+  );
+  const live = txs.filter((t) => t.deprecated_at == null);
+  const deprecatedIds = new Set(txs.filter((t) => t.deprecated_at != null).map((t) => t.id));
+  const stored = live.map((t) => rowKey(t.tx_date, t.tx_type));
+
+  let parsedRows: RowKey[] = [];
+  let malformed = false;
+  let truncated = false;
+  let declaredCount = 0;
+  let removedDeprecated = 0;
+  if (payload != null && payload !== '') {
+    try {
+      const parsed: unknown = JSON.parse(payload);
+      const result = ReviewPayloadSchema.safeParse(parsed);
+      if (!result.success) {
+        malformed = true;
+      } else {
+        const obj = Array.isArray(result.data) ? { transactions: result.data } : result.data;
+        truncated = obj.truncated ?? false;
+        declaredCount = obj.transactionCount ?? 0;
+        for (const row of obj.transactions ?? []) {
+          if (!row) {
+            parsedRows.push(null);
+          } else if (
+            row.deprecatedAt != null || row.deprecated_at != null
+            || (typeof row.id === 'string' && deprecatedIds.has(row.id))
+          ) {
+            removedDeprecated += 1;
+          } else {
+            parsedRows.push(rowKey(row.txDate ?? row.tx_date, row.txType ?? row.tx_type));
+          }
+        }
+      }
+    } catch {
+      malformed = true;
+    }
+  }
+
+  // Review payloads can be capped (for example at 2,000 rows); use the more
+  // complete source.  On a tie, prefer the transactions table.
+  const selected = parsedRows.length > stored.length ? parsedRows : stored;
+  const payloadComplete = !truncated
+    && (declaredCount === 0 || parsedRows.length + removedDeprecated >= declaredCount);
+  const storedComplete = declaredCount > 0 && stored.length >= declaredCount;
+  const incomplete = !payloadComplete && !storedComplete;
+
+  return {
+    stored,
+    payload: parsedRows,
+    selected,
+    malformed,
+    incomplete,
+    snapshot: JSON.stringify(txs),
+    otherLiveSources: live.some((t) => t.source == null || !PIPELINE_SOURCES.has(t.source)),
+  };
+}
+
+function measure(paper: RowKey[], sibling: Set<string>): { matched: number; containment: number } {
+  let matched = 0;
+  for (const key of paper) {
+    if (key !== null && sibling.has(key)) matched += 1;
+  }
+  return { matched, containment: paper.length ? matched / paper.length : 0 };
+}
+
+function isHumanHold(review: ReviewRow): boolean {
+  if (review.agreement_suppressed_at == null) return false;
+  const reason = review.agreement_suppression_reason ?? '';
+  return reason.startsWith('reopened_after_reject:')
+    || reason.startsWith('unpublished:')
+    || reason.startsWith('rejected:');
+}
+
+interface SiblingRow {
+  doc_id: string;
+  payload: string | null;
+  resolved: number | null;
+  resolution_kind: string | null;
+}
+
+const SIBLING_SQL = `
+SELECT f.doc_id, rq.payload, rq.resolved, rq.resolution_kind
+  FROM filings f
+  LEFT JOIN review_queue rq ON rq.doc_id = f.doc_id
+ WHERE f.chamber = 'house'
+   AND f.filer_id = ?
+   AND f.filed_date = ?
+   AND f.doc_id <> ?
+   AND f.doc_id LIKE 'H-%'
+   AND f.doc_id NOT LIKE 'H-____-911%'
+   AND f.doc_id NOT LIKE 'H-____-822%'
+ ORDER BY CASE WHEN f.ingest_status = 'persisted' THEN 0 ELSE 1 END, f.doc_id`;
+
+function eligibleSibling(s: SiblingRow): boolean {
+  return HOUSE_ID.test(s.doc_id)
+    && !isPaperCopyDocId(s.doc_id)
+    // A rejected electronic filing cannot preserve the paper document's trades.
+    && !(s.resolved === 1 && (s.resolution_kind === 'rejected' || s.resolution_kind === 'orphan_deleted'));
+}
+
+export async function closePaperCopyIfDuplicate(
+  env: Env,
+  docId: string,
+  nowIso = new Date().toISOString(),
+): Promise<PaperCopyCloseResult> {
+  const skip = (reason: string, containment?: number): PaperCopyCloseResult => ({
+    closed: false, docId, reason, ...(containment === undefined ? {} : { containment }),
+  });
+  if (!isPaperCopyDocId(docId)) return skip('not_paper_scan');
+
+  const review = await get<ReviewRow>(
+    env.DB,
+    `SELECT rq.doc_id, rq.payload, rq.resolved, rq.review_revision,
+            rq.agreement_suppressed_at, rq.agreement_suppression_reason,
+            f.chamber, f.filer_id, f.filed_date, f.ingest_status
+       FROM review_queue rq
+       JOIN filings f ON f.doc_id = rq.doc_id
+      WHERE rq.doc_id = ?`,
+    [docId],
+  );
+  // Every resolved review, including a human decision, is final.
+  if (!review || review.resolved !== 0) return skip('not_open');
+  if (isHumanHold(review)) return skip('human_hold');
+  if (review.ingest_status === 'persisted') return skip('already_published');
+  if (review.chamber !== 'house' || !review.filer_id?.trim() || !review.filed_date?.trim()) {
+    return skip('missing_identity');
+  }
+
+  const siblingParams: SqlParam[] = [review.filer_id, review.filed_date, docId];
+  const siblings = await all<SiblingRow>(env.DB, SIBLING_SQL, siblingParams);
+  const candidates = siblings.filter(eligibleSibling);
+  if (candidates.length === 0) return skip('no_sibling');
+
+  const paper = await loadRows(env.DB, docId, review.payload);
+  // Unseen paper rows may contain new trades, so incomplete evidence stays open.
+  if (paper.malformed || paper.incomplete) return skip('paper_payload_incomplete');
+  if (paper.selected.length < MIN_PAPER_ROWS) return skip('too_few_rows');
+  if (paper.otherLiveSources) return skip('other_live_sources');
+
+  let bestContainment = 0;
+  for (const sibling of candidates) {
+    const electronic = await loadRows(env.DB, sibling.doc_id, sibling.payload);
+    const keys = new Set(electronic.selected.filter((k): k is string => k !== null));
+    if (keys.size === 0) continue;
+    const { matched, containment } = measure(paper.selected, keys);
+    bestContainment = Math.max(bestContainment, containment);
+    if (containment < MIN_CONTAINMENT) continue;
+    // A smaller, divergent representation could hide new trades.
+    const secondary = paper.selected === paper.stored ? paper.payload : paper.stored;
+    if (secondary.length > 0 && measure(secondary, keys).containment < MIN_CONTAINMENT) continue;
+
+    const freshPaper = await loadRows(env.DB, docId, review.payload);
+    const freshSiblings = await all<SiblingRow>(env.DB, SIBLING_SQL, siblingParams);
+    const freshSibling = freshSiblings.find((s) => s.doc_id === sibling.doc_id);
+    if (
+      !freshSibling || !eligibleSibling(freshSibling)
+      || freshSibling.payload !== sibling.payload
+      || freshPaper.snapshot !== paper.snapshot
+    ) return skip('changed');
+    const freshElectronic = await loadRows(env.DB, sibling.doc_id, freshSibling.payload);
+    if (freshElectronic.snapshot !== electronic.snapshot) return skip('changed');
+
+    const rejectionReason = paperCopyDuplicateReason(sibling.doc_id);
+    const guard = `EXISTS (
+            SELECT 1 FROM review_queue g
+              JOIN filings gf ON gf.doc_id = g.doc_id
+             WHERE g.doc_id = ? AND g.resolved = 0 AND g.review_revision = ?
+               AND g.payload IS ?
+               AND gf.chamber = 'house' AND gf.filer_id = ? AND gf.filed_date = ?
+               AND COALESCE(gf.ingest_status, '') <> 'persisted'
+          )
+          AND EXISTS (
+            SELECT 1 FROM filings sf
+             WHERE sf.doc_id = ? AND sf.chamber = 'house'
+               AND sf.filer_id = ? AND sf.filed_date = ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM review_queue sr
+                  WHERE sr.doc_id = sf.doc_id AND sr.resolved = 1
+                    AND sr.resolution_kind IN ('rejected', 'orphan_deleted')
+               )
+          )`;
+    const guardParams: SqlParam[] = [
+      docId, review.review_revision, review.payload, review.filer_id, review.filed_date,
+      sibling.doc_id, review.filer_id, review.filed_date,
+    ];
+
+    const results = await batch(env.DB, [
+      [
+        `UPDATE transactions
+            SET deprecated_at = ?, deprecated_reason = ?
+          WHERE doc_id = ? AND source IN (${PIPELINE_TX_SOURCES_SQL})
+            AND deprecated_at IS NULL
+            AND ${guard}`,
+        [nowIso, rejectionReason, docId, ...guardParams],
+      ],
+      [
+        `UPDATE filings SET ingest_status = 'error'
+          WHERE doc_id = ? AND ${guard}`,
+        [docId, ...guardParams],
+      ],
+      [
+        `UPDATE review_queue
+            SET resolved = 1,
+                reason = ?,
+                agreement_claim_token = NULL,
+                agreement_claimed_at = NULL,
+                agreement_suppressed_at = ?,
+                agreement_suppression_reason = ?,
+                resolution_kind = 'rejected',
+                resolution_reason = ?,
+                resolved_at = ?,
+                review_revision = review_revision + 1
+          WHERE doc_id = ? AND resolved = 0 AND review_revision = ?
+            AND ${guard}`,
+        [
+          rejectionReason, nowIso, rejectionReason, rejectionReason, nowIso,
+          docId, review.review_revision, ...guardParams,
+        ],
+      ],
+    ]);
+    if ((results[2]?.meta?.changes ?? 0) === 0) return skip('changed');
+
+    try {
+      await recordIngestionDecision(env.DB, {
+        docId,
+        action: 'rejected',
+        source: 'pipeline',
+        actor: 'pipeline:paper-copy-duplicate-close',
+        reason: rejectionReason,
+        payload: {
+          siblingDocId: sibling.doc_id,
+          paperRows: paper.selected.length,
+          matchedRows: matched,
+          containment,
+          siblingRows: electronic.selected.length,
+        },
+        createdAt: nowIso,
+      });
+    } catch (err) {
+      console.error('paper-copy-duplicate-close: audit receipt failed', docId, (err as Error).message);
+    }
+    return { closed: true, docId, siblingDocId: sibling.doc_id, containment };
+  }
+  return skip('low_containment', bestContainment);
+}
+
+/** Fail-soft hook: a comparison error leaves the review open for the hourly sweep. */
+export async function tryClosePaperCopyOnReview(env: Env, docId: string): Promise<boolean> {
+  if (!isPaperCopyDocId(docId)) return false;
+  try {
+    return (await closePaperCopyIfDuplicate(env, docId)).closed;
+  } catch (err) {
+    console.warn('paper-copy-duplicate-close: left review open', docId, (err as Error).message);
+    return false;
+  }
+}
+
+export async function reconcilePaperCopyDuplicates(
+  env: Env,
+  opts: { now?: Date; signal?: AbortSignal; limit?: number } = {},
+): Promise<PaperCopyReconcileResult> {
+  const now = opts.now ?? new Date();
+  const nowIso = now.toISOString();
+  const limit = Math.max(1, Math.min(Math.floor(opts.limit ?? 200), 1000));
+  let scanned = 0;
+  let rejected = 0;
+  let cursor = '';
+  const errors: string[] = [];
+  const paperSql = "(rq.doc_id GLOB 'H-[0-9][0-9][0-9][0-9]-911[0-9][0-9][0-9][0-9]' "
+    + "OR rq.doc_id GLOB 'H-[0-9][0-9][0-9][0-9]-822[0-9][0-9][0-9][0-9]')";
+  const count = await get<{ n: number }>(
+    env.DB,
+    "SELECT COUNT(*) AS n FROM review_queue rq WHERE rq.resolved = 0 AND " + paperSql,
+    [],
+  );
+  const total = Number(count?.n ?? 0);
+  if (total === 0) return { scanned: 0, rejected: 0 };
+  // Rotate through hourly windows so open documents that remain unmatched
+  // cannot starve later documents.
+  const windows = Math.ceil(total / limit);
+  const offset = (Math.floor(now.getTime() / 3_600_000) % windows) * limit;
+  if (offset > 0) {
+    const before = await get<{ doc_id: string }>(
+      env.DB,
+      "SELECT rq.doc_id FROM review_queue rq WHERE rq.resolved = 0 AND " + paperSql
+        + " ORDER BY rq.doc_id LIMIT 1 OFFSET ?",
+      [offset - 1],
+    );
+    cursor = before?.doc_id ?? '';
+  }
+  for (;;) {
+    if (opts.signal?.aborted) throw new Error('autonomy sweeps aborted');
+    if (scanned >= limit) break;
+    const pageSize = Math.min(PAGE_SIZE, limit - scanned);
+    const page = await all<{ doc_id: string }>(
+      env.DB,
+      `SELECT rq.doc_id
+         FROM review_queue rq
+        WHERE rq.resolved = 0
+          AND (rq.doc_id GLOB 'H-[0-9][0-9][0-9][0-9]-911[0-9][0-9][0-9][0-9]'
+            OR rq.doc_id GLOB 'H-[0-9][0-9][0-9][0-9]-822[0-9][0-9][0-9][0-9]')
+          AND rq.doc_id > ?
+        ORDER BY rq.doc_id
+        LIMIT ?`,
+      [cursor, pageSize],
+    );
+    for (const row of page) {
+      if (opts.signal?.aborted) throw new Error('autonomy sweeps aborted');
+      scanned += 1;
+      try {
+        const result = await closePaperCopyIfDuplicate(env, row.doc_id, nowIso);
+        if (result.closed) rejected += 1;
+      } catch (err) {
+        errors.push(row.doc_id + ': ' + (err as Error).message);
+      }
+    }
+    if (page.length < pageSize) break;
+    cursor = page[page.length - 1].doc_id;
+  }
+  if (errors.length) throw new Error(errors.join('; '));
+  return { scanned, rejected };
+}
