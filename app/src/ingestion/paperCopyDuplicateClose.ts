@@ -9,6 +9,7 @@ import { all, batch, get, type SqlParam } from '../shared/db.ts';
 import { recordIngestionDecision } from '../shared/ingestionDecisions.ts';
 import { PIPELINE_TX_SOURCES_SQL } from '../extraction/sourceSupersede.ts';
 import { PAPER_COPY_DUPLICATE_REJECT_PREFIX } from '../shared/paperCopyDuplicate.ts';
+import { normalizeCorrectionText } from '../admin/reviewCorrection.ts';
 
 export { PAPER_COPY_DUPLICATE_REJECT_PREFIX };
 
@@ -63,6 +64,8 @@ interface TxRow {
   asset_name: string | null;
   ticker: string | null;
   amount_min: number | null;
+  owner: string | null;
+  amount_max: number | null;
   deprecated_at: string | null;
   source: string | null;
 }
@@ -76,6 +79,7 @@ interface DocRows {
   malformed: boolean;
   incomplete: boolean;
   snapshot: string;
+  liveSnapshot: string;
   otherLiveSources: boolean;
 }
 
@@ -131,20 +135,42 @@ function normalizeAmount(value: unknown): string | null {
   return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? String(Math.round(n)) : null;
 }
 
+function isMissing(value: unknown): boolean {
+  return value == null || (typeof value === 'string' && value.trim() === '');
+}
+
+// Undefined means an unreadable value, which never matches.  Null means the
+// field is absent: it matches only another absent field, never a known value.
+function normalizeOwner(value: unknown): string | null | undefined {
+  if (isMissing(value)) return null;
+  return typeof value === 'string' ? normalizeCorrectionText(value) : undefined;
+}
+
+function normalizeAmountMax(value: unknown): string | null | undefined {
+  if (isMissing(value)) return null;
+  return normalizeAmount(value) ?? undefined;
+}
+
 /**
- * Match on (tx_date, tx_type, security, amount_min).  A date/type pair alone is
+ * Match on (tx_date, tx_type, security, amount_min, owner, amount_max).  A date/type pair alone is
  * weak evidence: five different securities traded on the same days would look
  * identical, so auto-close also needs the row-level security and amount to
  * agree.  Rows where OCR mangled or dropped any field never match but still
  * count in the denominator, so the document stays open for human review (or
  * the printed-Filing-ID duplicateOf route from #3354) instead of being closed.
  */
-function rowKey(date: unknown, type: unknown, asset: unknown, ticker: unknown, amountMin: unknown): RowKey {
+function rowKey(
+  date: unknown, type: unknown, asset: unknown, ticker: unknown, amountMin: unknown,
+  owner: unknown, amountMax: unknown,
+): RowKey {
   const d = normalizeDate(date);
   const t = normalizeType(type);
   const a = normalizeAsset(asset, ticker);
   const m = normalizeAmount(amountMin);
-  return d && t && a && m ? [d, t, a, m].join('|') : null;
+  const o = normalizeOwner(owner);
+  const max = normalizeAmountMax(amountMax);
+  if (o === undefined || max === undefined) return null;
+  return d && t && a && m ? [d, t, a, m, JSON.stringify([o, max])].join('|') : null;
 }
 
 const PayloadRowSchema = z.object({
@@ -158,6 +184,9 @@ const PayloadRowSchema = z.object({
   ticker: z.unknown().optional(),
   amountMin: z.unknown().optional(),
   amount_min: z.unknown().optional(),
+  owner: z.unknown().optional(),
+  amountMax: z.unknown().optional(),
+  amount_max: z.unknown().optional(),
   deprecatedAt: z.unknown().optional(),
   deprecated_at: z.unknown().optional(),
 });
@@ -178,14 +207,14 @@ const ReviewPayloadSchema = z.union([
 async function loadRows(db: D1Database, docId: string, payload: string | null): Promise<DocRows> {
   const txs = await all<TxRow>(
     db,
-    "SELECT id, tx_date, tx_type, asset_name, ticker, amount_min, deprecated_at, source FROM transactions WHERE doc_id = ? ORDER BY id",
+    "SELECT id, tx_date, tx_type, asset_name, ticker, amount_min, owner, amount_max, deprecated_at, source FROM transactions WHERE doc_id = ? ORDER BY id",
     [docId],
   );
   const live = txs.filter((t) => t.deprecated_at == null);
   const deprecatedIds = new Set(txs.filter((t) => t.deprecated_at != null).map((t) => t.id));
-  const stored = live.map((t) => rowKey(t.tx_date, t.tx_type, t.asset_name, t.ticker, t.amount_min));
+  const stored = live.map((t) => rowKey(t.tx_date, t.tx_type, t.asset_name, t.ticker, t.amount_min, t.owner, t.amount_max));
 
-  let parsedRows: RowKey[] = [];
+  const parsedRows: RowKey[] = [];
   let malformed = false;
   let truncated = false;
   let declaredCount = 0;
@@ -209,9 +238,13 @@ async function loadRows(db: D1Database, docId: string, payload: string | null): 
           ) {
             removedDeprecated += 1;
           } else {
-            parsedRows.push(rowKey(
+            // Same payload fields as reviewCorrection.ts: owner and amountMax.
+            const conflictingMax = row.amountMax != null && row.amount_max != null
+              && normalizeAmountMax(row.amountMax) !== normalizeAmountMax(row.amount_max);
+            parsedRows.push(conflictingMax ? null : rowKey(
               row.txDate ?? row.tx_date, row.txType ?? row.tx_type,
               row.assetName ?? row.asset_name, row.ticker, row.amountMin ?? row.amount_min,
+              row.owner, row.amountMax ?? row.amount_max,
             ));
           }
         }
@@ -236,6 +269,9 @@ async function loadRows(db: D1Database, docId: string, payload: string | null): 
     malformed,
     incomplete,
     snapshot: JSON.stringify(txs),
+    liveSnapshot: JSON.stringify(live.map((t) => [
+      t.id, t.tx_date, t.tx_type, t.asset_name, t.ticker, t.amount_min, t.owner ?? null, t.amount_max ?? null, t.source,
+    ])),
     otherLiveSources: live.some((t) => t.source == null || !PIPELINE_SOURCES.has(t.source)),
   };
 }
@@ -351,7 +387,9 @@ export async function closePaperCopyIfDuplicate(
   let bestContainment = 0;
   for (const sibling of candidates) {
     const electronic = await loadRows(env.DB, sibling.doc_id, sibling.payload);
-    const keys = keyCounts(electronic.selected);
+    // Only trades actually persisted and still active on the published sibling
+    // can preserve the paper trades.  Its review payload may be stale.
+    const keys = keyCounts(electronic.stored);
     if (keys.size === 0) continue;
     const { matched, containment } = measure(paper.selected, keys);
     bestContainment = Math.max(bestContainment, containment);
@@ -392,10 +430,57 @@ export async function closePaperCopyIfDuplicate(
                     AND (sr.resolved = 0
                       OR (sr.resolved = 1 AND sr.resolution_kind IN ('rejected', 'orphan_deleted')))
                )
-          )`;
+          )
+          AND (SELECT COUNT(*) FROM transactions st
+                WHERE st.doc_id = ? AND st.deprecated_at IS NULL) = ?
+          AND NOT EXISTS (
+                SELECT 1 FROM json_each(?) expected
+                 WHERE NOT EXISTS (
+                   SELECT 1 FROM transactions st
+                    WHERE st.id = json_extract(expected.value, '$[0]')
+                      AND st.doc_id = ?
+                      AND st.deprecated_at IS NULL
+                      AND st.tx_date IS json_extract(expected.value, '$[1]')
+                      AND st.tx_type IS json_extract(expected.value, '$[2]')
+                      AND st.asset_name IS json_extract(expected.value, '$[3]')
+                      AND st.ticker IS json_extract(expected.value, '$[4]')
+                      AND st.amount_min IS json_extract(expected.value, '$[5]')
+                      AND st.owner IS json_extract(expected.value, '$[6]')
+                      AND st.amount_max IS json_extract(expected.value, '$[7]')
+                 )
+              )`;
     const guardParams: SqlParam[] = [
       docId, review.review_revision, review.payload, review.filer_id, review.filed_date,
       sibling.doc_id, review.filer_id, review.filed_date,
+      sibling.doc_id, electronic.stored.length,
+      electronic.liveSnapshot, sibling.doc_id,
+    ];
+
+    // The first statement may deprecate only the paper rows that were verified.
+    // Later statements in the same batch verify that those exact rows were
+    // deprecated by this close and that no new paper rows became active.
+    const paperIdentity = ['tx_date', 'tx_type', 'asset_name', 'ticker', 'amount_min', 'owner', 'amount_max', 'source']
+      .map((column, i) => "AND pt." + column + " IS json_extract(pe.value, '$[" + (i + 1) + "]')")
+      .join(' ');
+    const paperRowsGuard = (deprecated: boolean): string => `AND (SELECT COUNT(*) FROM transactions pt
+                  WHERE pt.doc_id = ? AND pt.deprecated_at IS NULL) = ?
+            AND NOT EXISTS (
+                  SELECT 1 FROM json_each(?) pe
+                   WHERE NOT EXISTS (
+                     SELECT 1 FROM transactions pt
+                      WHERE pt.id = json_extract(pe.value, '$[0]')
+                        AND pt.doc_id = ?
+                        AND ${deprecated ? 'pt.deprecated_at = ? AND pt.deprecated_reason = ?' : 'pt.deprecated_at IS NULL'}
+                        ${paperIdentity}
+                   )
+                )`;
+    const initialGuard = guard + '\n            ' + paperRowsGuard(false);
+    const finalGuard = guard + '\n            ' + paperRowsGuard(true);
+    const initialGuardParams: SqlParam[] = [
+      ...guardParams, docId, paper.stored.length, paper.liveSnapshot, docId,
+    ];
+    const finalGuardParams: SqlParam[] = [
+      ...guardParams, docId, 0, paper.liveSnapshot, docId, nowIso, rejectionReason,
     ];
 
     const results = await batch(env.DB, [
@@ -404,13 +489,13 @@ export async function closePaperCopyIfDuplicate(
             SET deprecated_at = ?, deprecated_reason = ?
           WHERE doc_id = ? AND source IN (${PIPELINE_TX_SOURCES_SQL})
             AND deprecated_at IS NULL
-            AND ${guard}`,
-        [nowIso, rejectionReason, docId, ...guardParams],
+            AND ${initialGuard}`,
+        [nowIso, rejectionReason, docId, ...initialGuardParams],
       ],
       [
         `UPDATE filings SET ingest_status = 'error'
-          WHERE doc_id = ? AND ${guard}`,
-        [docId, ...guardParams],
+          WHERE doc_id = ? AND ${finalGuard}`,
+        [docId, ...finalGuardParams],
       ],
       [
         `UPDATE review_queue
@@ -425,10 +510,10 @@ export async function closePaperCopyIfDuplicate(
                 resolved_at = ?,
                 review_revision = review_revision + 1
           WHERE doc_id = ? AND resolved = 0 AND review_revision = ?
-            AND ${guard}`,
+            AND ${finalGuard}`,
         [
           rejectionReason, nowIso, rejectionReason, rejectionReason, nowIso,
-          docId, review.review_revision, ...guardParams,
+          docId, review.review_revision, ...finalGuardParams,
         ],
       ],
     ]);
@@ -446,7 +531,7 @@ export async function closePaperCopyIfDuplicate(
           paperRows: paper.selected.length,
           matchedRows: matched,
           containment,
-          siblingRows: electronic.selected.length,
+          siblingRows: electronic.stored.length,
         },
         createdAt: nowIso,
       });

@@ -106,9 +106,10 @@ function sameAsset(a: readonly string[], b: readonly string[]): boolean {
   return a.some((k) => b.includes(k));
 }
 
-function norm(value: string | null | undefined): string {
+export function normalizeCorrectionText(value: string | null | undefined): string {
   return (value ?? '').trim().toLowerCase();
 }
+const norm = normalizeCorrectionText;
 
 function coreKey(date: string | null, owner: string | null, type: string | null, min: number | null, max: number | null): string {
   return [date ?? '', norm(owner), (type ?? '').toUpperCase(), min ?? '', max ?? ''].join('|');
