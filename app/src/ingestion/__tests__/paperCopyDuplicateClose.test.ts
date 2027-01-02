@@ -475,6 +475,30 @@ describe('paperCopyDuplicateClose', () => {
     expect(await result).toMatchObject({ reason: 'changed' });
   });
 
+  it.each([
+    { name: 'new paper row', sql: "INSERT INTO transactions (id, doc_id, tx_date, tx_type, source, owner, asset_name, amount_min, amount_max) " +
+        "VALUES ('new-paper', 'H-2026-9116458', '2026-02-01', 'B', 'local_mac', 'self', 'New paper asset', 1001, 15000)", live: 6 },
+    { name: 'changed paper owner', sql: "UPDATE transactions SET owner = 'spouse' WHERE id = 'H-2026-9116458-4'", live: 5 },
+    { name: 'changed paper upper amount', sql: "UPDATE transactions SET amount_max = 50000 WHERE id = 'H-2026-9116458-4'", live: 5 },
+    { name: 'changed paper source', sql: "UPDATE transactions SET source = 'primary' WHERE id = 'H-2026-9116458-4'", live: 5 },
+    { name: 'deprecated paper row', sql: "UPDATE transactions SET deprecated_at = '2026-12-31T00:00:00.000Z' WHERE id = 'H-2026-9116458-4'", live: 4 },
+  ])('write guard refuses a paper change just before writing: $name', async ({ sql, live }) => {
+    await seed(rows(5), rows(5));
+    await store(PAPER, rows(5));
+    await store(ELECTRONIC, rows(5));
+    await publish();
+    const original = d1.batch.bind(d1);
+    d1.batch = async (statements) => {
+      await exec(sql);
+      return await original(statements);
+    };
+    expect(await closePaperCopyIfDuplicate(makeEnv(), PAPER)).toMatchObject({ closed: false, reason: 'changed' });
+    expect(await state()).toMatchObject({ resolved: 0, review_revision: 6 });
+    expect(await liveRows(PAPER)).toBe(live);
+    expect((await one<{ ingest_status: string }>("SELECT ingest_status FROM filings WHERE doc_id = ?", PAPER)).ingest_status)
+      .toBe('needs_review');
+  });
+
   it('lets an admin reject with duplicateOf and validates the referenced document', async () => {
     await seed();
     await store(PAPER, rows(10));

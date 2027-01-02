@@ -270,7 +270,7 @@ async function loadRows(db: D1Database, docId: string, payload: string | null): 
     incomplete,
     snapshot: JSON.stringify(txs),
     liveSnapshot: JSON.stringify(live.map((t) => [
-      t.id, t.tx_date, t.tx_type, t.asset_name, t.ticker, t.amount_min, t.owner ?? null, t.amount_max ?? null,
+      t.id, t.tx_date, t.tx_type, t.asset_name, t.ticker, t.amount_min, t.owner ?? null, t.amount_max ?? null, t.source,
     ])),
     otherLiveSources: live.some((t) => t.source == null || !PIPELINE_SOURCES.has(t.source)),
   };
@@ -456,19 +456,46 @@ export async function closePaperCopyIfDuplicate(
       electronic.liveSnapshot, sibling.doc_id,
     ];
 
+    // The first statement may deprecate only the paper rows that were verified.
+    // Later statements in the same batch verify that those exact rows were
+    // deprecated by this close and that no new paper rows became active.
+    const paperIdentity = ['tx_date', 'tx_type', 'asset_name', 'ticker', 'amount_min', 'owner', 'amount_max', 'source']
+      .map((column, i) => "AND pt." + column + " IS json_extract(pe.value, '$[" + (i + 1) + "]')")
+      .join(' ');
+    const paperRowsGuard = (deprecated: boolean): string => `AND (SELECT COUNT(*) FROM transactions pt
+                  WHERE pt.doc_id = ? AND pt.deprecated_at IS NULL) = ?
+            AND NOT EXISTS (
+                  SELECT 1 FROM json_each(?) pe
+                   WHERE NOT EXISTS (
+                     SELECT 1 FROM transactions pt
+                      WHERE pt.id = json_extract(pe.value, '$[0]')
+                        AND pt.doc_id = ?
+                        AND ${deprecated ? 'pt.deprecated_at = ? AND pt.deprecated_reason = ?' : 'pt.deprecated_at IS NULL'}
+                        ${paperIdentity}
+                   )
+                )`;
+    const initialGuard = guard + '\n            ' + paperRowsGuard(false);
+    const finalGuard = guard + '\n            ' + paperRowsGuard(true);
+    const initialGuardParams: SqlParam[] = [
+      ...guardParams, docId, paper.stored.length, paper.liveSnapshot, docId,
+    ];
+    const finalGuardParams: SqlParam[] = [
+      ...guardParams, docId, 0, paper.liveSnapshot, docId, nowIso, rejectionReason,
+    ];
+
     const results = await batch(env.DB, [
       [
         `UPDATE transactions
             SET deprecated_at = ?, deprecated_reason = ?
           WHERE doc_id = ? AND source IN (${PIPELINE_TX_SOURCES_SQL})
             AND deprecated_at IS NULL
-            AND ${guard}`,
-        [nowIso, rejectionReason, docId, ...guardParams],
+            AND ${initialGuard}`,
+        [nowIso, rejectionReason, docId, ...initialGuardParams],
       ],
       [
         `UPDATE filings SET ingest_status = 'error'
-          WHERE doc_id = ? AND ${guard}`,
-        [docId, ...guardParams],
+          WHERE doc_id = ? AND ${finalGuard}`,
+        [docId, ...finalGuardParams],
       ],
       [
         `UPDATE review_queue
@@ -483,10 +510,10 @@ export async function closePaperCopyIfDuplicate(
                 resolved_at = ?,
                 review_revision = review_revision + 1
           WHERE doc_id = ? AND resolved = 0 AND review_revision = ?
-            AND ${guard}`,
+            AND ${finalGuard}`,
         [
           rejectionReason, nowIso, rejectionReason, rejectionReason, nowIso,
-          docId, review.review_revision, ...guardParams,
+          docId, review.review_revision, ...finalGuardParams,
         ],
       ],
     ]);
